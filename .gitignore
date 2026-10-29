@@ -1,0 +1,21 @@
+# macOS
+.DS_Store
+
+# C# / mod build output
+bin/
+obj/
+*.user
+.vs/
+.idea/
+
+# Python (harness)
+__pycache__/
+*.pyc
+.venv/
+.env
+
+# Decompiled game source: Paradox's copyrighted code, keep local only
+decompiled/
+
+# Eval run output (screenshots, logs)
+runs/
