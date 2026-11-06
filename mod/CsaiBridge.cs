@@ -19,6 +19,8 @@ namespace CitiesSkylinesAI
         private static readonly Dictionary<string, Func<CsaiArguments, string>> Commands = new Dictionary<string, Func<CsaiArguments, string>>
         {
             { "stats", arguments => CsaiCommands.Stats() },
+            { "map_tiles", arguments => CsaiCommands.MapTiles() },
+            { "network_types", arguments => CsaiCommands.NetworkTypes() },
             { "advance_time", arguments => CsaiCommands.AdvanceTime(arguments.Number(0)) },
             { "build_network", arguments => CsaiCommands.BuildNetwork(
                 type: arguments.Text(0),

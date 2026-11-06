@@ -56,6 +56,19 @@ namespace CitiesSkylinesAI
             });
         }
 
+        public static string MapTiles()
+        {
+            return CsaiSimulationThread.Run(() => CsaiJson.Ok(
+                "tiles_per_side", CsaiMapTiles.TilesPerSide,
+                "most_you_can_own", CsaiMapTiles.MostTilesYouCanOwn,
+                "states", CsaiMapTiles.States()));
+        }
+
+        public static string NetworkTypes()
+        {
+            return CsaiSimulationThread.Run(() => CsaiJson.Ok("unlocked", CsaiNetworks.UnlockedTitles()));
+        }
+
         public static string Look(CameraView view, int pixels, string path)
         {
             if (view.Width <= 0)

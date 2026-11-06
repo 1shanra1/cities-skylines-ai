@@ -17,6 +17,12 @@ RUNS = REPOSITORY / "runs"
 LIVE_RUNS = Path("/private/tmp/agent-runs")
 GAME_CLI = REPOSITORY / "harness" / "csai.py"
 PREVIEW_CHARACTERS = 160
+START_MAP = "start-map.png"
+BRIEFING_AT_DRY_RUN = "(the start-of-run briefing is read from the game when the run starts)"
+
+
+class GameNotReady(Exception):
+    pass
 
 
 @dataclass(frozen=True)
@@ -64,6 +70,25 @@ def agent_environment(agent: AgentCli, folders: RunFolders) -> dict[str, str]:
     environment = minimal_environment() | agent.environment()
     environment["PATH"] = f"{folders.game_cli}{os.pathsep}{environment['PATH']}"
     return environment
+
+
+def briefing(agent: AgentCli, folders: RunFolders) -> str:
+    stats = run_game_cli(agent, folders, "stats")
+    overview = run_game_cli(agent, folders, "map", "--out", START_MAP)
+    return "\n\n".join([
+        "START OF GAME. The city is loaded and paused.",
+        stats,
+        overview,
+        f"Open {START_MAP} before you start.",
+    ])
+
+
+def run_game_cli(agent: AgentCli, folders: RunFolders, *arguments: str) -> str:
+    result = subprocess.run([str(folders.game_cli / "csai"), *arguments], cwd=folders.workspace,
+                            env=agent_environment(agent, folders), capture_output=True, text=True)
+    if result.returncode != 0:
+        raise GameNotReady(result.stderr.strip())
+    return result.stdout.strip()
 
 
 def run_agent(agent: AgentCli, run: AgentRun, folders: RunFolders) -> int:
@@ -119,7 +144,7 @@ def show_progress(line: str) -> None:
         elif block.get("type") == "tool_result":
             print(f"  gets: {shorten(str(block.get('content')))}")
     if event.get("type") == "result":
-        print(f"  finished: {event.get('subtype')}, {event.get('num_turns')} turns, ${event.get('total_cost_usd', 0):.2f}")
+        print(f"  finished: {event.get('subtype')}, {event.get('num_turns')} turns, about ${event.get('total_cost_usd', 0):.2f} at API prices (not billed on a subscription)")
 
 
 def shorten(text: str) -> str:
@@ -146,8 +171,14 @@ def main() -> int:
         return 1
 
     folders = create_run_folders(agent)
+    try:
+        opening = BRIEFING_AT_DRY_RUN if arguments.dry_run else briefing(agent, folders)
+    except GameNotReady as problem:
+        print(f"Can't start: {problem}", file=sys.stderr)
+        folders.discard()
+        return 1
     run = AgentRun(
-        task=arguments.task.read_text(),
+        task=f"{opening}\n\n---\n\n{arguments.task.read_text()}",
         system_prompt=arguments.system_prompt.read_text(),
         workspace=folders.workspace,
         max_turns=arguments.max_turns,

@@ -17,6 +17,11 @@ namespace CitiesSkylinesAI
             return match;
         }
 
+        public static string[] UnlockedTitles()
+        {
+            return UnlockedTitles(Buildable());
+        }
+
         private static List<NetInfo> Buildable()
         {
             List<NetInfo> buildable = new List<NetInfo>();

@@ -5,13 +5,20 @@ from PIL import Image, ImageDraw, ImageFont
 
 NICE_SPACINGS_METRES = (25, 50, 100, 250, 500, 1000, 2000)
 MOST_LINES_ACROSS = 10
+TILE_METRES = 1920
+
 LINE_COLOUR = (255, 255, 255, 120)
 ORIGIN_LINE_COLOUR = (255, 220, 120, 200)
+OWNED_EDGE_COLOUR = (255, 220, 120, 255)
 LABEL_TEXT = (255, 255, 255, 255)
 LABEL_BACKING = (20, 24, 22, 190)
+VEIL_OVER_TILES = {"owned": (0, 0, 0, 0), "can_buy": (10, 14, 12, 70), "not_yet": (10, 14, 12, 150)}
+TILE_CAPTIONS = {"owned": "OWNED", "can_buy": "CAN BUY", "not_yet": ""}
+
 TEXT_SIZE_PER_PIXEL = 1 / 64
 LINE_WIDTH_PER_PIXEL = 1 / 1024
 LABEL_PADDING_PER_TEXT = 0.3
+EDGE_MARGIN_PER_PIXEL = 0.01
 
 
 @dataclass(frozen=True)
@@ -37,6 +44,38 @@ class GroundArea:
         return self.centre_z + self.width / 2
 
 
+@dataclass(frozen=True)
+class Tile:
+    column: int
+    row: int
+    state: str
+    tiles_per_side: int
+
+    @property
+    def min_x(self) -> float:
+        return (self.column - self.tiles_per_side / 2) * TILE_METRES
+
+    @property
+    def min_z(self) -> float:
+        return (self.row - self.tiles_per_side / 2) * TILE_METRES
+
+    @property
+    def max_x(self) -> float:
+        return self.min_x + TILE_METRES
+
+    @property
+    def max_z(self) -> float:
+        return self.min_z + TILE_METRES
+
+
+def tiles_from(states: list[str], tiles_per_side: int) -> list[Tile]:
+    return [Tile(index % tiles_per_side, index // tiles_per_side, state, tiles_per_side) for index, state in enumerate(states)]
+
+
+def buildable_area(tiles_per_side: int) -> GroundArea:
+    return GroundArea(0.0, 0.0, tiles_per_side * TILE_METRES)
+
+
 def grid_spacing(width: float) -> int:
     return next((spacing for spacing in NICE_SPACINGS_METRES if width / spacing <= MOST_LINES_ACROSS), NICE_SPACINGS_METRES[-1])
 
@@ -46,41 +85,83 @@ def lines_between(low: float, high: float, spacing: int) -> list[int]:
     return list(range(first, int(high) + 1, spacing))
 
 
+class Overlay:
+    def __init__(self, image_path: Path, area: GroundArea):
+        self.image_path = image_path
+        self.area = area
+        self.base = Image.open(image_path).convert("RGBA")
+        self.pixels = self.base.width
+        self.layer = Image.new("RGBA", self.base.size, (0, 0, 0, 0))
+        self.pen = ImageDraw.Draw(self.layer)
+        self.font = ImageFont.load_default(size=max(12, round(self.pixels * TEXT_SIZE_PER_PIXEL)))
+        self.line_width = max(1, round(self.pixels * LINE_WIDTH_PER_PIXEL))
+
+    def px(self, x: float) -> float:
+        return (x - self.area.min_x) / self.area.width * self.pixels
+
+    def py(self, z: float) -> float:
+        return (self.area.max_z - z) / self.area.width * self.pixels
+
+    def coordinate_lines(self, xs: list[int], zs: list[int]) -> None:
+        xs = [x for x in xs if self.inside_image(self.px(x))]
+        zs = [z for z in zs if self.inside_image(self.py(z))]
+        for x in xs:
+            self.vertical_line(x, ORIGIN_LINE_COLOUR if x == 0 else LINE_COLOUR, thick=x == 0)
+        for z in zs:
+            self.horizontal_line(z, ORIGIN_LINE_COLOUR if z == 0 else LINE_COLOUR, thick=z == 0)
+        for x in xs:
+            self.label(f"x {x}", (self.px(x), 0), "mt")
+            self.label(f"x {x}", (self.px(x), self.pixels), "mb")
+        for z in zs:
+            self.label(f"z {z}", (0, self.py(z)), "lm")
+            self.label(f"z {z}", (self.pixels, self.py(z)), "rm")
+
+    def inside_image(self, pixel: float) -> bool:
+        margin = self.pixels * EDGE_MARGIN_PER_PIXEL
+        return margin < pixel < self.pixels - margin
+
+    def tile(self, tile: Tile) -> None:
+        box = (self.px(tile.min_x), self.py(tile.max_z), self.px(tile.max_x), self.py(tile.min_z))
+        self.pen.rectangle(box, fill=VEIL_OVER_TILES[tile.state])
+        if tile.state == "owned":
+            self.pen.rectangle(box, outline=OWNED_EDGE_COLOUR, width=self.line_width * 3)
+        caption = TILE_CAPTIONS[tile.state]
+        if caption:
+            self.label(caption, ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2), "mm")
+
+    def vertical_line(self, x: float, colour: tuple, thick: bool = False) -> None:
+        self.pen.line([(self.px(x), 0), (self.px(x), self.pixels)], fill=colour, width=self.line_width * (2 if thick else 1))
+
+    def horizontal_line(self, z: float, colour: tuple, thick: bool = False) -> None:
+        self.pen.line([(0, self.py(z)), (self.pixels, self.py(z))], fill=colour, width=self.line_width * (2 if thick else 1))
+
+    def label(self, text: str, at: tuple[float, float], anchor: str) -> None:
+        left, top, right, bottom = self.pen.textbbox(at, text, font=self.font, anchor=anchor)
+        padding = (bottom - top) * LABEL_PADDING_PER_TEXT
+        shift_x = max(0, padding - left) - max(0, right + padding - self.pixels)
+        shift_y = max(0, padding - top) - max(0, bottom + padding - self.pixels)
+        box = (left - padding + shift_x, top - padding + shift_y, right + padding + shift_x, bottom + padding + shift_y)
+        self.pen.rounded_rectangle(box, radius=padding, fill=LABEL_BACKING)
+        self.pen.text((at[0] + shift_x, at[1] + shift_y), text, font=self.font, anchor=anchor, fill=LABEL_TEXT)
+
+    def save(self) -> None:
+        Image.alpha_composite(self.base, self.layer).convert("RGB").save(self.image_path)
+
+
 def draw_grid(image_path: Path, area: GroundArea) -> int:
-    image = Image.open(image_path).convert("RGBA")
-    pixels = image.width
-    to_px = lambda x: (x - area.min_x) / area.width * pixels
-    to_py = lambda z: (area.max_z - z) / area.width * pixels
-
-    overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
-    pen = ImageDraw.Draw(overlay)
-    font = ImageFont.load_default(size=max(12, round(pixels * TEXT_SIZE_PER_PIXEL)))
-    line_width = max(1, round(pixels * LINE_WIDTH_PER_PIXEL))
     spacing = grid_spacing(area.width)
-
-    for x in lines_between(area.min_x, area.max_x, spacing):
-        colour = ORIGIN_LINE_COLOUR if x == 0 else LINE_COLOUR
-        pen.line([(to_px(x), 0), (to_px(x), pixels)], fill=colour, width=line_width * (2 if x == 0 else 1))
-    for z in lines_between(area.min_z, area.max_z, spacing):
-        colour = ORIGIN_LINE_COLOUR if z == 0 else LINE_COLOUR
-        pen.line([(0, to_py(z)), (pixels, to_py(z))], fill=colour, width=line_width * (2 if z == 0 else 1))
-
-    for x in lines_between(area.min_x, area.max_x, spacing):
-        label(pen, font, f"x {x}", (to_px(x), 0), anchor="mt", pixels=pixels)
-        label(pen, font, f"x {x}", (to_px(x), pixels), anchor="mb", pixels=pixels)
-    for z in lines_between(area.min_z, area.max_z, spacing):
-        label(pen, font, f"z {z}", (0, to_py(z)), anchor="lm", pixels=pixels)
-        label(pen, font, f"z {z}", (pixels, to_py(z)), anchor="rm", pixels=pixels)
-
-    Image.alpha_composite(image, overlay).convert("RGB").save(image_path)
+    overlay = Overlay(image_path, area)
+    overlay.coordinate_lines(lines_between(area.min_x, area.max_x, spacing), lines_between(area.min_z, area.max_z, spacing))
+    overlay.save()
     return spacing
 
 
-def label(pen: ImageDraw.ImageDraw, font: ImageFont.FreeTypeFont, text: str, at: tuple[float, float], anchor: str, pixels: int) -> None:
-    left, top, right, bottom = pen.textbbox(at, text, font=font, anchor=anchor)
-    padding = (bottom - top) * LABEL_PADDING_PER_TEXT
-    shift_x = max(0, padding - left) - max(0, right + padding - pixels)
-    shift_y = max(0, padding - top) - max(0, bottom + padding - pixels)
-    box = (left - padding + shift_x, top - padding + shift_y, right + padding + shift_x, bottom + padding + shift_y)
-    pen.rounded_rectangle(box, radius=padding, fill=LABEL_BACKING)
-    pen.text((at[0] + shift_x, at[1] + shift_y), text, font=font, anchor=anchor, fill=LABEL_TEXT)
+def draw_tiles(image_path: Path, tiles: list[Tile]) -> None:
+    tiles_per_side = tiles[0].tiles_per_side
+    area = buildable_area(tiles_per_side)
+    borders = [round(area.min_x + TILE_METRES * step) for step in range(tiles_per_side + 1)]
+    overlay = Overlay(image_path, area)
+    for tile in tiles:
+        overlay.tile(tile)
+    overlay.coordinate_lines(borders, borders)
+    overlay.save()
