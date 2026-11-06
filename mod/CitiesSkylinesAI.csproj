@@ -1,22 +1,20 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- The game runs on Mono with the .NET 3.5 profile, so the mod must target net35. -->
   <PropertyGroup>
     <TargetFramework>net35</TargetFramework>
     <AssemblyName>CitiesSkylinesAI</AssemblyName>
     <RootNamespace>CitiesSkylinesAI</RootNamespace>
     <LangVersion>latest</LangVersion>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <Deterministic>false</Deterministic>
     <ManagedDir>$(HOME)/Library/Application Support/Steam/steamapps/common/Cities_Skylines/Cities.app/Contents/Resources/Data/Managed</ManagedDir>
     <ModsDir>$(HOME)/Library/Application Support/Colossal Order/Cities_Skylines/Addons/Mods/CitiesSkylinesAI</ModsDir>
   </PropertyGroup>
 
-  <!-- Framework reference assemblies for net35 (compile-time only, never shipped). -->
   <ItemGroup>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net35" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
 
-  <!-- Game DLLs: compiled against in place, never copied into the output. -->
   <ItemGroup>
     <Reference Include="ICities"><HintPath>$(ManagedDir)/ICities.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Assembly-CSharp"><HintPath>$(ManagedDir)/Assembly-CSharp.dll</HintPath><Private>false</Private></Reference>
@@ -24,7 +22,6 @@
     <Reference Include="UnityEngine"><HintPath>$(ManagedDir)/UnityEngine.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
 
-  <!-- After each build, drop the mod DLL into the game's local mods folder. -->
   <Target Name="DeployToGame" AfterTargets="Build">
     <MakeDir Directories="$(ModsDir)" />
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(ModsDir)" />
