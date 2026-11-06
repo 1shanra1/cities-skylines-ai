@@ -17,6 +17,7 @@ class Segment:
     flows_start_to_end: bool
     lanes: int
     length: float
+    in_area: bool
 
     @property
     def look(self) -> tuple:
@@ -61,8 +62,9 @@ class Line:
 def parse_segments(rows: list[str]) -> list[Segment]:
     segments = []
     for row in rows:
-        id, start, end, type, level, one_way, flows, lanes, length = row.split(FIELD_SEPARATOR)
-        segments.append(Segment(int(id), int(start), int(end), type, level, one_way == "1", flows == "1", int(lanes), float(length)))
+        id, start, end, type, level, one_way, flows, lanes, length, in_area = row.split(FIELD_SEPARATOR)
+        segments.append(Segment(int(id), int(start), int(end), type, level, one_way == "1", flows == "1", int(lanes),
+                                float(length), in_area == "1"))
     return segments
 
 
@@ -94,11 +96,12 @@ class NetworkGraph:
             ahead, last = self.walk(segment, segment.end, joined)
             behind, first = self.walk(segment, segment.start, joined)
             chain = tuple(reversed(behind)) + (segment,) + tuple(ahead)
-            lines.append(self.oriented(chain, first, last))
+            if any(piece.in_area for piece in chain):
+                lines.append(self.oriented(chain, first, last))
         return sorted(lines, key=lambda line: line.nearest_distance)
 
     def single_segments(self) -> list[Line]:
-        lines = [self.oriented((segment,), segment.start, segment.end) for segment in self.segments]
+        lines = [self.oriented((segment,), segment.start, segment.end) for segment in self.segments if segment.in_area]
         return sorted(lines, key=lambda line: line.nearest_distance)
 
     def walk(self, current: Segment, junction: int, joined: set[int]) -> tuple[list[Segment], int]:

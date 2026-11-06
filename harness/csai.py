@@ -124,7 +124,7 @@ def look(arguments: argparse.Namespace) -> str:
         lines.append(f"It looks straight down on x {area.min_x:.0f} to {area.max_x:.0f} and z {area.min_z:.0f} to {area.max_z:.0f}. Up in the image is +z and right is +x.")
         if not arguments.no_grid:
             spacing = draw_grid(image, area)
-            lines.append(f"Grid lines every {spacing} m are labelled with their x or z value at the image edges; x 0 and z 0 are drawn thicker.")
+            lines.append(f"Grid lines every {spacing} m are labelled with their x or z value at the image edges.")
     else:
         lines.append(f"It looks at ({arguments.centre[0]:.0f}, {arguments.centre[1]:.0f}) facing {facing(arguments.rotation)}, tilted {arguments.tilt:.0f}° down. "
                      f"About {arguments.width:.0f} m of ground fits across the middle. It has no grid, because perspective makes distances uneven.")
@@ -215,7 +215,9 @@ exactly what a picture shows.
 lines (the default)
   Pieces of the same network that simply continue into each other are joined
   into one line. A line ends wherever three or more pieces meet, the network
-  ends, or its type, level, direction or lane count changes.
+  ends, or its type, level, direction or lane count changes. A line is
+  followed to its real ends even outside the area, so the same line has the
+  same id and length in every search.
   id         the id of the line's lowest-numbered segment
   type       the game's name for it
   level      ground, raised (bridge or elevated) or tunnel
@@ -223,7 +225,7 @@ lines (the default)
   lanes      traffic lanes in both directions together
   ends       its two end junctions. On a one-way line, A → B means traffic
              moves from A to B; on a two-way line they're joined by —.
-             … means the line continues outside the area.
+             … means the line goes on further than this list follows it.
   length     along the line, in metres
 
 segments (--segments)

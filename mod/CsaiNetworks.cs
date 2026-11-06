@@ -26,8 +26,10 @@ namespace CitiesSkylinesAI
 
         public static string[] LockedWithRequirements()
         {
-            return Buildable()
-                .Where(info => !IsUnlocked(info))
+            List<NetInfo> buildable = Buildable();
+            HashSet<string> unlocked = new HashSet<string>(UnlockedTitles(buildable));
+            return buildable
+                .Where(info => !IsUnlocked(info) && !unlocked.Contains(info.GetLocalizedTitle()))
                 .Select(info => new { Title = info.GetLocalizedTitle(), Requirement = RequirementFor(info) })
                 .GroupBy(locked => locked.Title)
                 .Select(group => group.First().Title + RequirementSeparator + group.First().Requirement)

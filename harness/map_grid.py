@@ -8,7 +8,6 @@ MOST_LINES_ACROSS = 10
 TILE_METRES = 1920
 
 LINE_COLOUR = (255, 255, 255, 120)
-ORIGIN_LINE_COLOUR = (255, 220, 120, 200)
 OWNED_EDGE_COLOUR = (255, 220, 120, 255)
 LABEL_TEXT = (255, 255, 255, 255)
 LABEL_BACKING = (20, 24, 22, 190)
@@ -106,9 +105,9 @@ class Overlay:
         xs = [x for x in xs if self.inside_image(self.px(x))]
         zs = [z for z in zs if self.inside_image(self.py(z))]
         for x in xs:
-            self.vertical_line(x, ORIGIN_LINE_COLOUR if x == 0 else LINE_COLOUR, thick=x == 0)
+            self.vertical_line(x, LINE_COLOUR)
         for z in zs:
-            self.horizontal_line(z, ORIGIN_LINE_COLOUR if z == 0 else LINE_COLOUR, thick=z == 0)
+            self.horizontal_line(z, LINE_COLOUR)
         for x in xs:
             self.label(f"x {x}", (self.px(x), 0), "mt")
             self.label(f"x {x}", (self.px(x), self.pixels), "mb")

@@ -28,19 +28,28 @@ namespace CitiesSkylinesAI
     {
         public const char Separator = '\t';
         private const ItemClass.Layer VisibleLayers = ItemClass.Layer.Default | ItemClass.Layer.WaterPipes | ItemClass.Layer.MetroTunnels;
+        private const int PiecesWhereARoadSimplyContinues = 2;
+        private const int SegmentSlotsPerJunction = 8;
+        private const int MostSegmentsFollowed = 5000;
 
         public static NetworkRows InArea(AreaOnGround area)
         {
             NetManager networks = Singleton<NetManager>.instance;
-            List<string> segments = new List<string>();
-            HashSet<ushort> junctions = new HashSet<ushort>();
-
+            HashSet<ushort> inArea = new HashSet<ushort>();
             for (int id = 1; id < networks.m_segments.m_size; id++)
             {
                 NetSegment segment = networks.m_segments.m_buffer[id];
-                if (!IsVisibleNetwork(segment) || !Touches(area, segment, networks))
-                    continue;
-                segments.Add(SegmentRow((ushort)id, segment));
+                if (IsVisibleNetwork(segment) && Touches(area, segment, networks))
+                    inArea.Add((ushort)id);
+            }
+
+            HashSet<ushort> listed = FollowedToTheirEnds(inArea, networks);
+            List<string> segments = new List<string>();
+            HashSet<ushort> junctions = new HashSet<ushort>();
+            foreach (ushort id in listed)
+            {
+                NetSegment segment = networks.m_segments.m_buffer[id];
+                segments.Add(SegmentRow(id, segment, inArea.Contains(id)));
                 junctions.Add(segment.m_startNode);
                 junctions.Add(segment.m_endNode);
             }
@@ -49,6 +58,29 @@ namespace CitiesSkylinesAI
             foreach (ushort junction in junctions)
                 junctionRows.Add(JunctionRow(junction, networks.m_nodes.m_buffer[junction], area));
             return new NetworkRows { Segments = segments.ToArray(), Junctions = junctionRows.ToArray() };
+        }
+
+        private static HashSet<ushort> FollowedToTheirEnds(HashSet<ushort> inArea, NetManager networks)
+        {
+            HashSet<ushort> listed = new HashSet<ushort>(inArea);
+            Queue<ushort> toFollow = new Queue<ushort>(inArea);
+            while (toFollow.Count > 0 && listed.Count < MostSegmentsFollowed)
+            {
+                NetSegment segment = networks.m_segments.m_buffer[toFollow.Dequeue()];
+                foreach (ushort junction in new[] { segment.m_startNode, segment.m_endNode })
+                {
+                    NetNode node = networks.m_nodes.m_buffer[junction];
+                    if (node.CountSegments() != PiecesWhereARoadSimplyContinues)
+                        continue;
+                    for (int slot = 0; slot < SegmentSlotsPerJunction; slot++)
+                    {
+                        ushort next = node.GetSegment(slot);
+                        if (next != 0 && IsVisibleNetwork(networks.m_segments.m_buffer[next]) && listed.Add(next))
+                            toFollow.Enqueue(next);
+                    }
+                }
+            }
+            return listed;
         }
 
         private static bool IsVisibleNetwork(NetSegment segment)
@@ -66,7 +98,7 @@ namespace CitiesSkylinesAI
                 || area.Contains(networks.m_nodes.m_buffer[segment.m_endNode].m_position);
         }
 
-        private static string SegmentRow(ushort id, NetSegment segment)
+        private static string SegmentRow(ushort id, NetSegment segment, bool insideArea)
         {
             NetInfo info = segment.Info;
             bool forwardOnly = info.m_hasForwardVehicleLanes && !info.m_hasBackwardVehicleLanes;
@@ -82,7 +114,8 @@ namespace CitiesSkylinesAI
                 forwardOnly || backwardOnly ? 1 : 0,
                 flowsFromStartToEnd ? 1 : 0,
                 info.m_forwardVehicleLaneCount + info.m_backwardVehicleLaneCount,
-                segment.m_averageLength);
+                segment.m_averageLength,
+                insideArea ? 1 : 0);
         }
 
         private static string JunctionRow(ushort id, NetNode node, AreaOnGround area)
