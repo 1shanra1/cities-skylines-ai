@@ -21,5 +21,6 @@ You are playing Cities: Skylines (the 2015 city builder, base game only) through
 - `csai map`: a picture of the whole buildable area with your tiles marked.
 - `csai look`: a picture of any part of the map, at any zoom, from straight above or at an angle.
 - `csai find`: a list of the roads, pipes, power lines and junctions in an area, with ids, exact positions and directions. It takes the same area as `csai look`.
+- `csai zones`: a list of the zone blocks in an area, cell by cell. It takes the same area as `csai look`.
 
 Pictures are saved as PNG files in your working folder, which you can open to see them. In straight-down pictures that face +z, up is +z and right is +x, and grid lines are labelled with world coordinates. The game itself draws the edge of the land you own as a dashed line of pale blocks.

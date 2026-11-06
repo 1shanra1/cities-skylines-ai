@@ -41,9 +41,22 @@ namespace CitiesSkylinesAI
                     Width = arguments.Number(2),
                     Rotation = arguments.Number(3),
                     Tilt = arguments.Number(4),
+                    ShowZones = arguments.Flag(7, "zones", "plain"),
                 },
                 pixels: (int)arguments.Number(5),
                 path: arguments.Text(6)) },
+            { "zone_types", arguments => CsaiCommands.ZoneTypes() },
+            { "zone_blocks", arguments => CsaiCommands.ZoneBlocks(new AreaOnGround
+                {
+                    CentreX = arguments.Number(0),
+                    CentreZ = arguments.Number(1),
+                    Width = arguments.Number(2),
+                }) },
+            { "zone", arguments => CsaiCommands.Zone(
+                type: arguments.Text(0),
+                from: arguments.Point(1),
+                to: arguments.Point(3),
+                fill: arguments.Flag(5, "fill", "rectangle")) },
         };
 
         private const int PortAttempts = 25;

@@ -92,6 +92,35 @@ namespace CitiesSkylinesAI
             return CsaiJson.Ok("path", path, "pixels", pixels);
         }
 
+        public static string ZoneTypes()
+        {
+            return CsaiSimulationThread.Run(() => CsaiJson.Ok("types", CsaiZoneTypes.Rows()));
+        }
+
+        public static string ZoneBlocks(AreaOnGround area)
+        {
+            if (area.Width <= 0)
+                return CsaiJson.Error("width must be greater than 0");
+            return CsaiSimulationThread.Run(() => CsaiJson.Ok("blocks", CsaiZoneLookup.BlocksNear(area)));
+        }
+
+        public static string Zone(string type, Vector2 from, Vector2 to, bool fill)
+        {
+            return CsaiSimulationThread.Run(() =>
+            {
+                ItemClass.Zone zone = CsaiZoneTypes.Find(type);
+                ZoningOutcome outcome = fill ? CsaiZoning.Fill(zone, from) : CsaiZoning.Rectangle(zone, from, to);
+                return CsaiJson.Ok(
+                    "type", CsaiZoneTypes.TitleOf(zone),
+                    "on_cell", outcome.Start.Found,
+                    "start_x", (double)outcome.StartPosition.x,
+                    "start_z", (double)outcome.StartPosition.z,
+                    "grid_x", (double)outcome.GridDirection.x,
+                    "grid_z", (double)outcome.GridDirection.z,
+                    "changes", outcome.Changes);
+            });
+        }
+
         private static string StallReason()
         {
             return CsaiClock.IsHeldByPopUp

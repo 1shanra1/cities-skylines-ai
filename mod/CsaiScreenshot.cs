@@ -13,6 +13,7 @@ namespace CitiesSkylinesAI
         public float Width;
         public float Rotation;
         public float Tilt;
+        public bool ShowZones;
     }
 
     public struct CameraPose
@@ -75,10 +76,13 @@ namespace CitiesSkylinesAI
             CameraController controller = ToolsModifierControl.cameraController;
             Camera camera = Camera.main;
             CameraPose original = CameraPose.Of(controller, camera);
+            TerrainManager terrain = Singleton<TerrainManager>.instance;
+            bool zonesWereShown = terrain.RenderZones;
             Singleton<RenderManager>.instance.RequiredAspect = SquareImage;
             try
             {
                 controller.enabled = false;
+                terrain.RenderZones = view.ShowZones;
                 original.SwitchOffBlurAndHaze();
                 for (int frame = 0; frame < FramesForDetailToLoad; frame++)
                 {
@@ -91,6 +95,7 @@ namespace CitiesSkylinesAI
             finally
             {
                 Singleton<RenderManager>.instance.RequiredAspect = AutomaticAspect;
+                terrain.RenderZones = zonesWereShown;
                 original.RestoreTo(controller, camera);
             }
         }

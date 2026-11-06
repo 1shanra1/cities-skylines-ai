@@ -5,7 +5,8 @@ import sys
 from pathlib import Path
 
 from network_lines import CONTINUES_OUTSIDE, Line, NetworkGraph, parse_junctions, parse_segments
-from map_grid import TILE_METRES, GroundArea, buildable_area, draw_grid, draw_tiles, tiles_from
+from map_grid import TILE_METRES, GroundArea, append_legend, buildable_area, draw_grid, draw_tiles, tiles_from
+from zone_blocks import LETTER_BY_ZONE_CODE, NO_CELL, UNZONED, UNZONED_CODE, ZoneBlock, heading, parse_blocks, snapped_far_corner
 
 MOD_ADDRESS = ("127.0.0.1", 47800)
 CONNECT_TIMEOUT_SECONDS = 10
@@ -111,14 +112,15 @@ def network_end(label: str, x: float, z: float, description: str, requested: lis
     return line + "."
 
 
-def capture(image: Path, area: GroundArea, rotation: float, tilt: float, pixels: int) -> None:
-    send("look", area.centre_x, area.centre_z, area.width, rotation, tilt, pixels, image, reply_timeout=SCREENSHOT_REPLY_TIMEOUT_SECONDS)
+def capture(image: Path, area: GroundArea, rotation: float, tilt: float, pixels: int, zones: bool = False) -> None:
+    send("look", area.centre_x, area.centre_z, area.width, rotation, tilt, pixels, image, "zones" if zones else "plain",
+         reply_timeout=SCREENSHOT_REPLY_TIMEOUT_SECONDS)
 
 
 def look(arguments: argparse.Namespace) -> str:
     image = arguments.out.resolve()
     area = GroundArea(*arguments.centre, arguments.width)
-    capture(image, area, rotation=arguments.rotation, tilt=arguments.tilt, pixels=arguments.pixels)
+    capture(image, area, rotation=arguments.rotation, tilt=arguments.tilt, pixels=arguments.pixels, zones=arguments.zones)
     lines = [f"Saved {image} ({arguments.pixels} × {arguments.pixels} pixels)."]
     if arguments.tilt == STRAIGHT_DOWN and arguments.rotation == FACING_POSITIVE_Z:
         lines.append(f"It looks straight down on x {area.min_x:.0f} to {area.max_x:.0f} and z {area.min_z:.0f} to {area.max_z:.0f}. Up in the image is +z and right is +x.")
@@ -128,7 +130,18 @@ def look(arguments: argparse.Namespace) -> str:
     else:
         lines.append(f"It looks at ({arguments.centre[0]:.0f}, {arguments.centre[1]:.0f}) facing {facing(arguments.rotation)}, tilted {arguments.tilt:.0f}° down. "
                      f"About {arguments.width:.0f} m of ground fits across the middle. It has no grid, because perspective makes distances uneven.")
+    if arguments.zones:
+        width, height = append_legend(image, zone_colours())
+        lines[0] = f"Saved {image} ({width} × {height} pixels)."
+        lines.append(f"It shows the zone grid the way the game draws it while the zoning tool is open. "
+                     f"A strip below the map, {height - arguments.pixels} pixels high, shows the colour of each unlocked zone type; unzoned cells have grid lines only.")
     return "\n".join(lines)
+
+
+def zone_colours() -> list[tuple[str, tuple[int, int, int]]]:
+    rows = [row.split(FIELD_SEPARATOR) for row in send("zone_types")["types"]]
+    return [(title, tuple(int(colour[i:i + 2], 16) for i in (0, 2, 4)))
+            for code, title, is_unlocked, *_, colour in rows if is_unlocked == "1" and code != UNZONED_CODE]
 
 
 def facing(rotation: float) -> str:
@@ -202,6 +215,86 @@ def network_row(item: Line) -> list[str]:
             joint.join(end_names), f"{item.length:.0f} m"]
 
 
+def zone_types(arguments: argparse.Namespace) -> str:
+    rows = [row.split(FIELD_SEPARATOR) for row in send("zone_types")["types"]]
+    unlocked = [(code, title) for code, title, is_unlocked, *_ in rows if is_unlocked == "1"]
+    locked = [[LETTER_BY_ZONE_CODE[code], title, requirement, f"{current} / {target}"]
+              for code, title, is_unlocked, requirement, current, target, _ in rows if is_unlocked == "0"]
+    lines = ["unlocked", *(f"  {LETTER_BY_ZONE_CODE[code]}  {title}" for code, title in unlocked)]
+    if locked:
+        lines += ["", "locked", *table(["", "zone type", "unlocks when", "progress"], locked)]
+    return "\n".join(lines)
+
+
+def zone_titles() -> dict[str, str]:
+    return {LETTER_BY_ZONE_CODE[code]: title for code, title, *_ in (row.split(FIELD_SEPARATOR) for row in send("zone_types")["types"])}
+
+
+def zone_states() -> dict[str, str]:
+    titles = {code: title for code, title, *_ in (row.split(FIELD_SEPARATOR) for row in send("zone_types")["types"])}
+    return titles | {UNZONED_CODE: "unzoned"}
+
+
+def zones(arguments: argparse.Namespace) -> str:
+    area = GroundArea(*arguments.centre, arguments.width)
+    answer = send("zone_blocks", area.centre_x, area.centre_z, area.width)
+    found = [block for block in parse_blocks(answer["blocks"]) if any(map(area.contains, block.usable_centres()))]
+    found.sort(key=lambda block: min(distance_to(arguments.centre, centre) for centre in block.usable_centres()))
+    shown = found[:MOST_ITEMS_LISTED]
+
+    lines = [f"Zone blocks touching x {area.min_x:.0f} to {area.max_x:.0f} and z {area.min_z:.0f} to {area.max_z:.0f}: {len(found)} blocks."]
+    if shown:
+        lines += ["", *table(["id", "road", "first cell", "along", "outward", "cells", "with buildings"], [zone_block_row(block) for block in shown])]
+        lines += ["", cell_legend(shown)]
+    if len(found) > len(shown):
+        lines += ["", f"Showing the {len(shown)} blocks nearest the centre; {len(found) - len(shown)} more. Use a smaller --width to see the rest."]
+    return "\n".join(lines)
+
+
+def distance_to(centre: list[float], point: tuple[float, float]) -> float:
+    return ((centre[0] - point[0]) ** 2 + (centre[1] - point[1]) ** 2) ** 0.5
+
+
+def zone_block_row(block: ZoneBlock) -> list[str]:
+    return [str(block.id), str(block.road), format_point(*block.cell_centre(0, 0)), f"{heading(block.along):.0f}°",
+            f"{heading(block.outward):.0f}°", block.cell_string(), str(block.cells_with_buildings())]
+
+
+def cell_legend(blocks: list[ZoneBlock]) -> str:
+    titles = zone_titles()
+    used = {letter for block in blocks for letter in block.cell_string() if letter != " "}
+    named = [f"{letter} {titles[letter]}" for letter in titles if letter in used and letter != UNZONED]
+    named += [f"{symbol} {meaning}" for symbol, meaning in ((UNZONED, "unzoned"), (NO_CELL, "no cell")) if symbol in used]
+    return "Cells: " + ", ".join(named)
+
+
+def zone(arguments: argparse.Namespace) -> str:
+    if arguments.fill:
+        answer = send("zone", arguments.type, *arguments.fill, *arguments.fill, "fill")
+    else:
+        answer = send("zone", arguments.type, *arguments.start, *arguments.end, "rectangle")
+    start = (answer["start_x"], answer["start_z"])
+    lines = [zone_reach(answer, arguments, start)]
+    states = zone_states()
+    for was, now, count in (change.split(FIELD_SEPARATOR) for change in answer["changes"]):
+        lines.append(f"Changed {count} cells from {states[was]} to {states[now]}.")
+    if not answer["changes"]:
+        lines.append("No cells changed.")
+    return "\n".join(lines)
+
+
+def zone_reach(answer: dict, arguments: argparse.Namespace, start: tuple[float, float]) -> str:
+    if arguments.fill:
+        if not answer["on_cell"]:
+            return f"There is no zone cell at {format_point(*arguments.fill)}."
+        return f"Filled as {answer['type']} from the cell at {format_point(*start)}."
+    corner = snapped_far_corner(start, (answer["grid_x"], answer["grid_z"]), tuple(arguments.end))
+    reach = f"Zoned as {answer['type']} the rectangle of cells from {format_point(*start)} to {format_point(*corner)}"
+    if not answer["on_cell"]:
+        return reach + f". The start {format_point(*arguments.start)} is not on a zone cell, so the rectangle runs along the x and z axes."
+    return reach + ", on the grid of the cell at the start."
+
+
 def table(headings: list[str], rows: list[list[str]]) -> list[str]:
     widths = [max(len(cell) for cell in column) for column in zip(headings, *rows)]
     return ["  " + "  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in [headings, *rows]]
@@ -234,10 +327,64 @@ segments (--segments)
 
 junctions
   Every junction named in the ends column, with its position and how many
-  pieces of network meet there.
+  pieces of network meet there. A junction where a line simply continues is
+  inside the line and not listed; --segments lists every junction.
 
 Anything touching the area is listed, owned or not. At most 30 entries are
 shown, nearest the centre first; the output says how many more there are."""
+
+
+ZONES_GUIDE = """\
+List the zone blocks in a square area of the map. It takes the same --centre
+and --width as csai look; csai look --zones shows the same cells as a picture.
+
+Roads that allow zoning have blocks of cells along their sides. A cell is an
+8 m square. A block is up to 8 cells along the road and 4 cells deep.
+
+  id              the block's id
+  road            the road segment it belongs to (an id from csai find --segments)
+  first cell      the centre of the block's first cell: the one at the start
+                  of the block, next to the road
+  along           the direction the block runs along the road, as a heading
+                  (0 is +z, 90 is +x, 180 is -z, 270 is -x)
+  outward         the direction away from the road
+  cells           one group of 4 cells for each step of 8 m along the road,
+                  in order. Within a group the first cell is next to the road
+                  and the last is 24 m further out.
+  with buildings  how many of its cells have a building on them
+
+Each cell is a letter for its zone type (csai zone_types lists them), . for
+unzoned, or - where the block has no cell the game lets you zone. A - can be
+a place where something else stands or where another block's cell takes the
+spot.
+
+Anything touching the area is listed, owned or not, and each block is listed
+whole. At most 30 blocks are shown, nearest the centre first."""
+
+
+ZONE_GUIDE = """\
+Zone cells the way the game's zoning tool does: with a rectangle, like
+dragging the mouse, or with a fill, like the fill click. csai zones lists the
+cells and csai look --zones shows them.
+
+--from X Z --to X Z
+  The start snaps to the centre of the nearest cell. The rectangle follows
+  that cell's grid in whole cells, to the cell nearest --to, and every cell
+  whose centre falls inside it is zoned, whichever block it belongs to.
+--fill X Z
+  Starting from the cell under the point, it zones the connected cells that
+  have the same zone as that cell, on grids lined up with it, up to 256 m
+  away along the grid. When the start cell has no building, cells with
+  buildings are left out.
+
+The game only changes cells that are unzoned, unless the type is De-Zone. To
+change a cell from one zone type to another, zone it as De-Zone first.
+
+The output gives where the zoning started and how many cells changed.
+
+Examples:
+  csai zone "<a zone type>" --from 100 -300 --to 140 -260
+  csai zone "<a zone type>" --fill 100 -300"""
 
 
 BUILD_NETWORK_GUIDE = """\
@@ -251,6 +398,9 @@ Each end snaps the way a player's click does:
   - anywhere else, the end stays where you put it
 The output gives each end's final position, says what it joined, and notes
 when it moved from the point you gave.
+
+Only the two ends join other networks. A piece that crosses another road
+partway along is refused, the same as in the game.
 
 The game checks every build. If it refuses, the output gives the game's own
 reason, such as a steep slope or a collision.
@@ -324,9 +474,31 @@ def parse_arguments() -> argparse.Namespace:
     view.add_argument("--pixels", type=int, default=DEFAULT_PIXELS, help="picture width and height in pixels")
     view.add_argument("--out", type=Path, default=Path("look.png"), help="where to save the PNG")
     view.add_argument("--no-grid", action="store_true", help="leave out the coordinate grid")
+    view.add_argument("--zones", action="store_true", help="show the zone grid, as the game does while zoning")
     view.set_defaults(handler=look)
 
-    return parser.parse_args()
+    commands.add_parser("zone_types", help="list the zone types, unlocked and locked").set_defaults(handler=zone_types)
+
+    blocks = commands.add_parser("zones", help="list the zone blocks and their cells in an area",
+                                 description=ZONES_GUIDE, formatter_class=argparse.RawDescriptionHelpFormatter)
+    blocks.add_argument("--centre", nargs=2, type=float, metavar=("X", "Z"), default=[0.0, 0.0], help="centre of the area")
+    blocks.add_argument("--width", type=float, default=1920.0, metavar="METRES", help="width of the square area, in metres")
+    blocks.set_defaults(handler=zones)
+
+    zoning = commands.add_parser("zone", help="zone cells with a rectangle or a fill",
+                                 description=ZONE_GUIDE, formatter_class=argparse.RawDescriptionHelpFormatter)
+    zoning.add_argument("type", help="the zone type's name as the game shows it. csai zone_types lists them")
+    zoning.add_argument("--from", dest="start", nargs=2, type=float, metavar=("X", "Z"), help="where the rectangle starts")
+    zoning.add_argument("--to", dest="end", nargs=2, type=float, metavar=("X", "Z"), help="where the rectangle ends")
+    zoning.add_argument("--fill", nargs=2, type=float, metavar=("X", "Z"), help="fill from the cell at this point")
+    zoning.set_defaults(handler=zone)
+
+    arguments = parser.parse_args()
+    if arguments.command == "zone" and bool(arguments.fill) == bool(arguments.start or arguments.end):
+        parser.error("zone takes either --from and --to, or --fill")
+    if arguments.command == "zone" and not arguments.fill and not (arguments.start and arguments.end):
+        parser.error("a rectangle needs both --from and --to")
+    return arguments
 
 
 def main() -> int:

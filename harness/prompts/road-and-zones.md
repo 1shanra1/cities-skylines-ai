@@ -1,0 +1,1 @@
+Build a road from the highway into your tile, then zone the land along it. Build and zone for real, not just as a preview. When you're done, check what you built and zoned and report it, along with anything about the tools that was confusing or got in your way.

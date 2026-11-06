@@ -18,6 +18,7 @@ TEXT_SIZE_PER_PIXEL = 1 / 64
 LINE_WIDTH_PER_PIXEL = 1 / 1024
 LABEL_PADDING_PER_TEXT = 0.3
 EDGE_MARGIN_PER_PIXEL = 0.01
+LEGEND_LINE_PER_TEXT = 1.6
 
 
 @dataclass(frozen=True)
@@ -41,6 +42,9 @@ class GroundArea:
     @property
     def max_z(self) -> float:
         return self.centre_z + self.width / 2
+
+    def contains(self, point: tuple[float, float]) -> bool:
+        return self.min_x <= point[0] <= self.max_x and self.min_z <= point[1] <= self.max_z
 
 
 @dataclass(frozen=True)
@@ -164,3 +168,21 @@ def draw_tiles(image_path: Path, tiles: list[Tile]) -> None:
         overlay.tile(tile)
     overlay.coordinate_lines(borders, borders)
     overlay.save()
+
+
+def append_legend(image_path: Path, entries: list[tuple[str, tuple[int, int, int]]]) -> tuple[int, int]:
+    picture = Image.open(image_path).convert("RGB")
+    font = ImageFont.load_default(size=max(12, round(picture.width * TEXT_SIZE_PER_PIXEL)))
+    line_height = round(font.size * LEGEND_LINE_PER_TEXT)
+    strip = Image.new("RGB", (picture.width, line_height * len(entries) + line_height // 2), LABEL_BACKING[:3])
+    pen = ImageDraw.Draw(strip)
+    for row, (text, colour) in enumerate(entries):
+        top = line_height // 4 + row * line_height
+        swatch = font.size
+        pen.rectangle((swatch, top + (line_height - swatch) // 2, swatch * 2, top + (line_height + swatch) // 2), fill=colour)
+        pen.text((swatch * 3, top + line_height // 2), text, font=font, anchor="lm", fill=LABEL_TEXT)
+    combined = Image.new("RGB", (picture.width, picture.height + strip.height))
+    combined.paste(picture, (0, 0))
+    combined.paste(strip, (0, picture.height))
+    combined.save(image_path)
+    return combined.size
