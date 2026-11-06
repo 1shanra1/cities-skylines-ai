@@ -56,6 +56,16 @@ namespace CitiesSkylinesAI
             });
         }
 
+        public static string Look(CameraView view, int pixels, string path)
+        {
+            if (view.Width <= 0)
+                return CsaiJson.Error("width must be greater than 0");
+            if (view.Tilt <= 0 || view.Tilt > 90)
+                return CsaiJson.Error("tilt must be above 0 and at most 90 degrees");
+            CsaiMainThread.RunOverFrames(CsaiScreenshot.Capture(view, pixels, path));
+            return CsaiJson.Ok("path", path, "pixels", pixels);
+        }
+
         private static string StallReason()
         {
             return CsaiClock.IsHeldByPopUp

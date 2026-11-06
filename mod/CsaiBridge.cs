@@ -25,7 +25,21 @@ namespace CitiesSkylinesAI
                 from: arguments.Point(1),
                 to: arguments.Point(3),
                 previewOnly: arguments.Flag(5, "preview", "build")) },
+            { "look", arguments => CsaiCommands.Look(
+                new CameraView
+                {
+                    TargetX = arguments.Number(0),
+                    TargetZ = arguments.Number(1),
+                    Width = arguments.Number(2),
+                    Rotation = arguments.Number(3),
+                    Tilt = arguments.Number(4),
+                },
+                pixels: (int)arguments.Number(5),
+                path: arguments.Text(6)) },
         };
+
+        private const int PortAttempts = 25;
+        private const int PortRetryDelayMs = 200;
 
         private static TcpListener s_listener;
 
@@ -33,10 +47,36 @@ namespace CitiesSkylinesAI
         {
             if (s_listener != null)
                 return;
-            s_listener = new TcpListener(IPAddress.Loopback, Port);
-            s_listener.Start();
-            new Thread(() => AnswerRequestsUntilStopped(s_listener)) { IsBackground = true, Name = "CSAI bridge" }.Start();
-            Debug.Log($"[CSAI] bridge listening on 127.0.0.1:{Port}");
+            TcpListener listener = new TcpListener(IPAddress.Loopback, Port);
+            s_listener = listener;
+            new Thread(() =>
+            {
+                if (ListenOnceThePortIsFree(listener))
+                    AnswerRequestsUntilStopped(listener);
+            }) { IsBackground = true, Name = "CSAI bridge" }.Start();
+        }
+
+        private static bool ListenOnceThePortIsFree(TcpListener listener)
+        {
+            for (int attempt = 1; s_listener == listener; attempt++)
+            {
+                try
+                {
+                    listener.Start();
+                    Debug.Log($"[CSAI] bridge listening on 127.0.0.1:{Port}");
+                    return true;
+                }
+                catch (SocketException) when (attempt < PortAttempts)
+                {
+                    Thread.Sleep(PortRetryDelayMs);
+                }
+                catch (SocketException e)
+                {
+                    Debug.LogError($"[CSAI] port {Port} stayed busy: {e.Message}");
+                    return false;
+                }
+            }
+            return false;
         }
 
         public static void Stop()

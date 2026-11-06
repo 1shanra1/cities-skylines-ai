@@ -15,14 +15,13 @@ namespace CitiesSkylinesAI
 
             if (Array.IndexOf(CityModes, mode) < 0)
                 return;
-            CsaiClock.Pause();
-            CsaiBridge.Start();
+            CsaiSession.StartForNewlyLoadedCity();
         }
 
         public override void OnLevelUnloading()
         {
             Debug.Log("[CSAI] city unloading");
-            CsaiBridge.Stop();
+            CsaiSession.Stop();
             CsaiUiDump.Write("unload");
         }
 

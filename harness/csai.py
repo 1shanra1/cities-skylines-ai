@@ -2,6 +2,9 @@ import argparse
 import json
 import socket
 import sys
+from pathlib import Path
+
+from map_grid import GroundArea, draw_grid
 
 MOD_ADDRESS = ("127.0.0.1", 47800)
 CONNECT_TIMEOUT_SECONDS = 10
@@ -9,6 +12,9 @@ QUICK_REPLY_TIMEOUT_SECONDS = 10
 WAIT_UNTIL_THE_MOD_ANSWERS = None
 FIELD_SEPARATOR = "\t"
 SNAP_NOTICE_DISTANCE = 0.5
+SCREENSHOT_REPLY_TIMEOUT_SECONDS = 40
+STRAIGHT_DOWN = 90.0
+FACING_POSITIVE_Z = 0.0
 
 
 class GameError(Exception):
@@ -55,7 +61,7 @@ def stats(arguments: argparse.Namespace) -> str:
     answer = send("stats")
     clock_state = "paused" if answer["paused"] else "running"
     return "\n".join([
-        f"Date: {answer['date']} ({clock_state})",
+        f"In-game date: {answer['date']} ({clock_state})",
         f"Population: {answer['population']:,}",
         f"Money: {format_money(answer['money_cents'])}",
     ])
@@ -101,22 +107,79 @@ def network_end(label: str, x: float, z: float, description: str, requested: lis
     return line + "."
 
 
+def look(arguments: argparse.Namespace) -> str:
+    image = arguments.out.resolve()
+    area = GroundArea(*arguments.centre, arguments.width)
+    send("look", *arguments.centre, arguments.width, arguments.rotation, arguments.tilt, arguments.pixels, image,
+         reply_timeout=SCREENSHOT_REPLY_TIMEOUT_SECONDS)
+    lines = [f"Saved {image} ({arguments.pixels} × {arguments.pixels} pixels)."]
+    if arguments.tilt == STRAIGHT_DOWN and arguments.rotation == FACING_POSITIVE_Z:
+        lines.append(f"It looks straight down on x {area.min_x:.0f} to {area.max_x:.0f} and z {area.min_z:.0f} to {area.max_z:.0f}. Up in the image is +z and right is +x.")
+        if not arguments.no_grid:
+            spacing = draw_grid(image, area)
+            lines.append(f"Grid lines every {spacing} m are labelled with their x or z value at the image edges; x 0 and z 0 are drawn thicker.")
+    else:
+        lines.append(f"It looks at ({arguments.centre[0]:.0f}, {arguments.centre[1]:.0f}) facing {facing(arguments.rotation)}, tilted {arguments.tilt:.0f}° down. "
+                     f"About {arguments.width:.0f} m of ground fits across the middle. It has no grid, because perspective makes distances uneven.")
+    return "\n".join(lines)
+
+
+def facing(rotation: float) -> str:
+    named = {0: "+z", 90: "+x", 180: "-z", 270: "-x"}
+    return named.get(round(rotation) % 360, f"{rotation:.0f}° (0 faces +z, 90 faces +x)")
+
+
+LOOK_GUIDE = """\
+Save a square picture of part of the map as a PNG, then open it to look at it.
+
+Choose what the picture shows:
+  --centre X Z     the ground point in the middle of the picture
+  --width METRES   how much ground fits across the picture at that point.
+                   One map tile is 1920 m; around 200 m shows a junction and
+                   the buildings next to it.
+  --tilt DEGREES   90 looks straight down (the default). Lower values tip the
+                   camera toward the horizon, the way a player tilts it.
+  --rotation DEGREES
+                   the way the camera faces: 0 faces +z (the default),
+                   90 faces +x, 180 faces -z, 270 faces -x.
+
+Straight-down pictures facing +z have up = +z and right = +x, and carry a grid
+labelled with world coordinates, so you can read positions off them. Any other
+angle has no grid, because perspective makes distances uneven.
+
+Examples:
+  csai look --centre 0 0 --width 1920
+  csai look --centre 400 -150 --width 200
+  csai look --centre 400 -150 --width 300 --tilt 40 --rotation 90"""
+
+
 def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="csai", description="Play Cities: Skylines.")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    commands.add_parser("stats", help="date, population and money").set_defaults(handler=stats)
+    commands.add_parser("stats", help="in-game date, population and money").set_defaults(handler=stats)
 
     advance = commands.add_parser("advance_time", help="let game time pass, then pause again")
     advance.add_argument("days", type=float, help="game days to run, for example 7")
     advance.set_defaults(handler=advance_time)
 
     network = commands.add_parser("build_network", help="build one straight road, pipe, power line or other network")
-    network.add_argument("type", help="the network's name as the game shows it, for example 'Two-Lane Road'")
+    network.add_argument("type", help="the network's name as the game shows it, for example 'Two-Lane Road'. An unknown name gets an error that lists every unlocked network")
     network.add_argument("--from", dest="start", nargs=2, type=float, metavar=("X", "Z"), required=True, help="start point in world coordinates")
     network.add_argument("--to", dest="end", nargs=2, type=float, metavar=("X", "Z"), required=True, help="end point in world coordinates")
     network.add_argument("--preview", action="store_true", help="report cost and problems without building")
     network.set_defaults(handler=build_network)
+
+    view = commands.add_parser("look", help="save a picture of part of the map, from straight above or at an angle",
+                               description=LOOK_GUIDE, formatter_class=argparse.RawDescriptionHelpFormatter)
+    view.add_argument("--centre", nargs=2, type=float, metavar=("X", "Z"), default=[0.0, 0.0], help="ground point in the middle of the picture")
+    view.add_argument("--width", type=float, default=1920.0, metavar="METRES", help="ground across the picture, in metres")
+    view.add_argument("--tilt", type=float, default=STRAIGHT_DOWN, metavar="DEGREES", help="90 is straight down")
+    view.add_argument("--rotation", type=float, default=FACING_POSITIVE_Z, metavar="DEGREES", help="0 faces +z, 90 faces +x")
+    view.add_argument("--pixels", type=int, default=2048, help="picture width and height in pixels")
+    view.add_argument("--out", type=Path, default=Path("look.png"), help="where to save the PNG")
+    view.add_argument("--no-grid", action="store_true", help="leave out the coordinate grid")
+    view.set_defaults(handler=look)
 
     return parser.parse_args()
 
