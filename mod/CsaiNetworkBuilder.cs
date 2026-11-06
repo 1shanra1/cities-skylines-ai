@@ -56,7 +56,11 @@ namespace CitiesSkylinesAI
         public static NetworkOutcome Build(StraightNetwork network)
         {
             NetworkOutcome preview = Preview(network);
-            return preview.Succeeded ? Create(network, test: false) : preview;
+            if (!preview.Succeeded)
+                return preview;
+            NetworkOutcome built = Create(network, test: false);
+            built.CostCents = preview.CostCents;
+            return built;
         }
 
         public static string DescribeEnd(NetTool.ControlPoint point)

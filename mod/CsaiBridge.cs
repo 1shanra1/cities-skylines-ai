@@ -27,6 +27,12 @@ namespace CitiesSkylinesAI
                 from: arguments.Point(1),
                 to: arguments.Point(3),
                 previewOnly: arguments.Flag(5, "preview", "build")) },
+            { "find_networks", arguments => CsaiCommands.FindNetworks(new AreaOnGround
+                {
+                    CentreX = arguments.Number(0),
+                    CentreZ = arguments.Number(1),
+                    Width = arguments.Number(2),
+                }) },
             { "look", arguments => CsaiCommands.Look(
                 new CameraView
                 {

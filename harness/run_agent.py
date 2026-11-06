@@ -78,8 +78,7 @@ def briefing(agent: AgentCli, folders: RunFolders) -> str:
     return "\n\n".join([
         "START OF GAME. The city is loaded and paused.",
         stats,
-        overview,
-        f"Open {START_MAP} before you start.",
+        f"The start map is saved as {START_MAP}.\n{overview}",
     ])
 
 

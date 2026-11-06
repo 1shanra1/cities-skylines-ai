@@ -66,7 +66,20 @@ namespace CitiesSkylinesAI
 
         public static string NetworkTypes()
         {
-            return CsaiSimulationThread.Run(() => CsaiJson.Ok("unlocked", CsaiNetworks.UnlockedTitles()));
+            return CsaiSimulationThread.Run(() => CsaiJson.Ok(
+                "unlocked", CsaiNetworks.UnlockedTitles(),
+                "locked", CsaiNetworks.LockedWithRequirements()));
+        }
+
+        public static string FindNetworks(AreaOnGround area)
+        {
+            if (area.Width <= 0)
+                return CsaiJson.Error("width must be greater than 0");
+            return CsaiSimulationThread.Run(() =>
+            {
+                NetworkRows rows = CsaiNetworkLookup.InArea(area);
+                return CsaiJson.Ok("segments", rows.Segments, "junctions", rows.Junctions);
+            });
         }
 
         public static string Look(CameraView view, int pixels, string path)

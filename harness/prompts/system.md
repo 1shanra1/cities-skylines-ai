@@ -18,11 +18,8 @@ You are playing Cities: Skylines (the 2015 city builder, base game only) through
 
 ## Seeing the city
 
-Pictures are how you see the city. Use them often: they show what numbers can't, such as water, terrain, and how things sit next to each other.
+- `csai map`: a picture of the whole buildable area with your tiles marked.
+- `csai look`: a picture of any part of the map, at any zoom, from straight above or at an angle.
+- `csai find`: a list of the roads, pipes, power lines and junctions in an area, with ids, exact positions and directions. It takes the same area as `csai look`.
 
-- `csai map`: the whole buildable area with your tiles marked. Start here to get your bearings.
-- `csai look`: any part of the map, at any zoom, from straight above or at an angle.
-
-Both save a PNG in your working folder; open the file to see it. In straight-down pictures that face +z, up is +z and right is +x, and grid lines are labelled with world coordinates so you can read positions off them. The game itself draws the edge of the land you own as a dashed line of pale blocks.
-
-When a command gives you exact coordinates, use those. When it doesn't, read positions off a straight-down picture, and zoom in with `csai look` until you can read them precisely.
+Pictures are saved as PNG files in your working folder, which you can open to see them. In straight-down pictures that face +z, up is +z and right is +x, and grid lines are labelled with world coordinates. The game itself draws the edge of the land you own as a dashed line of pale blocks.
