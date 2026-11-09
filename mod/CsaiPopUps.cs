@@ -1,13 +1,13 @@
 using System.Collections;
 using System.Collections.Generic;
+using System.Reflection;
 using ColossalFramework;
-using ColossalFramework.UI;
 
 namespace CitiesSkylinesAI
 {
     public static class CsaiPopUps
     {
-        private const string MilestonePanelName = "UnlockingPanel";
+        private static readonly FieldInfo MilestonePanel = typeof(UnlockManager).GetField("m_UnlockingPanel", BindingFlags.NonPublic | BindingFlags.Instance);
 
         public static bool CloseMilestonePanelIfOpen()
         {
@@ -18,7 +18,7 @@ namespace CitiesSkylinesAI
 
         private static IEnumerator Close(System.Action onClosed)
         {
-            UnlockingPanel panel = UIView.library.Get<UnlockingPanel>(MilestonePanelName);
+            UnlockingPanel panel = (UnlockingPanel)MilestonePanel.GetValue(Singleton<UnlockManager>.instance);
             if (panel != null && panel.component.isVisible)
             {
                 panel.OnClosed();

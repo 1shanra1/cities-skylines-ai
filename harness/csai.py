@@ -89,9 +89,10 @@ def advance_time(arguments: argparse.Namespace) -> str:
     try:
         answer = send("advance_time", arguments.days, reply_timeout=WAIT_UNTIL_THE_MOD_ANSWERS)
     except GameError as stall:
-        raise GameError("\n".join([str(stall), *milestone_notes(stall.details.get("milestones", []), unlocked_before)]))
+        raise GameError("\n".join([str(stall), *milestone_notes(stall.details.get("milestones", []), unlocked_before,
+                                                                 stall.details.get("milestone_popups_closed", 0))]))
     lines = [f"Ran from {answer['start_date']} to {answer['end_date']}. The game is paused."]
-    return "\n".join(lines + milestone_notes(answer["milestones"], unlocked_before))
+    return "\n".join(lines + milestone_notes(answer["milestones"], unlocked_before, answer["milestone_popups_closed"]))
 
 
 def everything_unlocked() -> dict[str, set[str]]:
@@ -106,14 +107,15 @@ def everything_unlocked() -> dict[str, set[str]]:
     }
 
 
-def milestone_notes(milestones: list[str], unlocked_before: dict[str, set[str]]) -> list[str]:
+def milestone_notes(milestones: list[str], unlocked_before: dict[str, set[str]], popups_closed: int) -> list[str]:
     if not milestones:
         return []
     unlocked_after = everything_unlocked()
     notes = []
     for row in milestones:
         name, reward = row.split(FIELD_SEPARATOR)
-        notes.append(f"MILESTONE UNLOCKED: {name}. Reward: {format_money(int(reward) * 100)}. The game closed its milestone pop-up and kept running.")
+        closed = " The game closed its milestone pop-up and kept running." if popups_closed else ""
+        notes.append(f"MILESTONE UNLOCKED: {name}. Reward: {format_money(int(reward) * 100)}.{closed}")
     newly = [f"{kind}: {', '.join(sorted(unlocked_after[kind] - unlocked_before[kind]))}"
              for kind in unlocked_after if kind != "tiles you can buy" and unlocked_after[kind] - unlocked_before[kind]]
     notes.append("Now unlocked: " + ("; ".join(newly) if newly else "nothing new in the build menu, networks or zone types") + ".")

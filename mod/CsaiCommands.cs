@@ -30,12 +30,13 @@ namespace CitiesSkylinesAI
             ClockRun run = CsaiClock.Run(CsaiClock.FramesIn(days));
             string[] milestones = CsaiSimulationThread.Run(() => CsaiPopUps.NewlyPassed(passedBefore));
             if (!run.Completed)
-                return CsaiJson.Error(StallReason(), "frames_run", run.FramesRun, "milestones", milestones);
+                return CsaiJson.Error(StallReason(), "frames_run", run.FramesRun, "milestones", milestones, "milestone_popups_closed", run.PopUpsClosed);
             return CsaiJson.Ok(
                 "frames_run", run.FramesRun,
                 "start_date", DateAt(run.StartFrame),
                 "end_date", DateAt(run.EndFrame),
-                "milestones", milestones);
+                "milestones", milestones,
+                "milestone_popups_closed", run.PopUpsClosed);
         }
 
         public static string BuildNetwork(string type, Vector2 from, Vector2 to, bool previewOnly)

@@ -1,0 +1,1 @@
+Grow your city until it reaches a population of 1,000. When you reach it, or if you get stuck, report what you built and how it went, along with anything about the tools that was confusing or got in your way.

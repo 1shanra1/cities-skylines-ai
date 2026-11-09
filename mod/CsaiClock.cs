@@ -37,13 +37,13 @@ namespace CitiesSkylinesAI
             s_stopFrame = startFrame + frames;
             ResumeAtFastestSpeed();
 
-            bool completed = WaitForStopFrameUnlessStalled();
+            bool completed = WaitForStopFrameUnlessStalled(out int popUpsClosed);
             if (!completed)
             {
                 s_stopFrame = NoStopFrame;
                 Pause();
             }
-            return new ClockRun(startFrame, CurrentFrame, completed);
+            return new ClockRun(startFrame, CurrentFrame, completed, popUpsClosed);
         }
 
         public override void OnAfterSimulationFrame()
@@ -69,8 +69,9 @@ namespace CitiesSkylinesAI
                 Thread.Sleep(ProgressCheckIntervalMs / 10);
         }
 
-        private static bool WaitForStopFrameUnlessStalled()
+        private static bool WaitForStopFrameUnlessStalled(out int popUpsClosed)
         {
+            popUpsClosed = 0;
             uint lastSeenFrame = CurrentFrame;
             DateTime lastProgress = DateTime.UtcNow;
             while (!s_stopFrameReached.WaitOne(ProgressCheckIntervalMs))
@@ -82,6 +83,7 @@ namespace CitiesSkylinesAI
                 }
                 else if (IsHeldByPopUp && CsaiPopUps.CloseMilestonePanelIfOpen())
                 {
+                    popUpsClosed++;
                     WaitUntilReleasedByPopUp();
                     ResumeAtFastestSpeed();
                     lastProgress = DateTime.UtcNow;
@@ -100,9 +102,11 @@ namespace CitiesSkylinesAI
         public readonly uint StartFrame;
         public readonly uint EndFrame;
         public readonly bool Completed;
+        public readonly int PopUpsClosed;
 
-        public ClockRun(uint startFrame, uint endFrame, bool completed)
+        public ClockRun(uint startFrame, uint endFrame, bool completed, int popUpsClosed)
         {
+            PopUpsClosed = popUpsClosed;
             StartFrame = startFrame;
             EndFrame = endFrame;
             Completed = completed;
