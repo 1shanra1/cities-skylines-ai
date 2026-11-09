@@ -33,6 +33,15 @@ namespace CitiesSkylinesAI
             return new Vector2(Number(position), Number(position + 1));
         }
 
+        public T Choice<T>(int position) where T : struct
+        {
+            string text = Text(position);
+            foreach (T value in Enum.GetValues(typeof(T)))
+                if (string.Equals(value.ToString(), text, StringComparison.OrdinalIgnoreCase))
+                    return value;
+            throw new ArgumentException($"argument {position + 1} should be one of {string.Join(", ", Enum.GetNames(typeof(T)))}, not '{text}'");
+        }
+
         public bool Flag(int position, string whenTrue, string whenFalse)
         {
             string text = Text(position);

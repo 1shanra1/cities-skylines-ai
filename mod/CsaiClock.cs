@@ -62,6 +62,13 @@ namespace CitiesSkylinesAI
             Simulation.SimulationPaused = false;
         }
 
+        private static void WaitUntilReleasedByPopUp()
+        {
+            DateTime giveUp = DateTime.UtcNow + StallLimit;
+            while (IsHeldByPopUp && DateTime.UtcNow < giveUp)
+                Thread.Sleep(ProgressCheckIntervalMs / 10);
+        }
+
         private static bool WaitForStopFrameUnlessStalled()
         {
             uint lastSeenFrame = CurrentFrame;
@@ -71,6 +78,12 @@ namespace CitiesSkylinesAI
                 if (CurrentFrame != lastSeenFrame)
                 {
                     lastSeenFrame = CurrentFrame;
+                    lastProgress = DateTime.UtcNow;
+                }
+                else if (IsHeldByPopUp && CsaiPopUps.CloseMilestonePanelIfOpen())
+                {
+                    WaitUntilReleasedByPopUp();
+                    ResumeAtFastestSpeed();
                     lastProgress = DateTime.UtcNow;
                 }
                 else if (DateTime.UtcNow - lastProgress > StallLimit)

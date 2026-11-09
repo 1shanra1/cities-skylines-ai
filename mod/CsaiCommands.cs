@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using UnityEngine;
 
@@ -25,13 +26,16 @@ namespace CitiesSkylinesAI
             if (days <= 0)
                 return CsaiJson.Error("days must be greater than 0");
 
+            HashSet<MilestoneInfo> passedBefore = CsaiSimulationThread.Run(CsaiPopUps.PassedMilestones);
             ClockRun run = CsaiClock.Run(CsaiClock.FramesIn(days));
+            string[] milestones = CsaiSimulationThread.Run(() => CsaiPopUps.NewlyPassed(passedBefore));
             if (!run.Completed)
-                return CsaiJson.Error(StallReason(), "frames_run", run.FramesRun);
+                return CsaiJson.Error(StallReason(), "frames_run", run.FramesRun, "milestones", milestones);
             return CsaiJson.Ok(
                 "frames_run", run.FramesRun,
                 "start_date", DateAt(run.StartFrame),
-                "end_date", DateAt(run.EndFrame));
+                "end_date", DateAt(run.EndFrame),
+                "milestones", milestones);
         }
 
         public static string BuildNetwork(string type, Vector2 from, Vector2 to, bool previewOnly)
@@ -52,7 +56,8 @@ namespace CitiesSkylinesAI
                     "end_x", (double)network.End.m_position.x,
                     "end_z", (double)network.End.m_position.z,
                     "end", CsaiNetworkBuilder.DescribeEnd(network.End),
-                    "end_junction", outcome.EndJunction);
+                    "end_junction", outcome.EndJunction,
+                    "collisions", outcome.Collisions);
             });
         }
 
@@ -92,6 +97,26 @@ namespace CitiesSkylinesAI
             return CsaiJson.Ok("path", path, "pixels", pixels);
         }
 
+        public static string Problems()
+        {
+            return CsaiSimulationThread.Run(() => CsaiJson.Ok("problems", CsaiProblems.All()));
+        }
+
+        public static string Electricity()
+        {
+            return CsaiSimulationThread.Run(() => CsaiJson.Ok("lines", CsaiInfoViews.ElectricityPanel()));
+        }
+
+        public static string Water()
+        {
+            return CsaiSimulationThread.Run(() => CsaiJson.Ok("lines", CsaiInfoViews.WaterPanel()));
+        }
+
+        public static string InfoViewLegend(LookOverlay overlay)
+        {
+            return CsaiSimulationThread.Run(() => CsaiJson.Ok("legend", CsaiInfoViews.Legend(overlay)));
+        }
+
         public static string ZoneTypes()
         {
             return CsaiSimulationThread.Run(() => CsaiJson.Ok("types", CsaiZoneTypes.Rows()));
@@ -118,6 +143,40 @@ namespace CitiesSkylinesAI
                     "grid_x", (double)outcome.GridDirection.x,
                     "grid_z", (double)outcome.GridDirection.z,
                     "changes", outcome.Changes);
+            });
+        }
+
+        public static string BuildingTypes()
+        {
+            return CsaiSimulationThread.Run(() =>
+            {
+                BuildingTypeRows types = CsaiBuildingTypes.All();
+                return CsaiJson.Ok("types", types.Rows, "tooltips", types.Tooltips);
+            });
+        }
+
+        public static string PlaceBuilding(string type, Vector2 at, float? rotation, bool previewOnly)
+        {
+            return CsaiSimulationThread.Run(() =>
+            {
+                BuildingInfo info = CsaiBuildingTypes.Find(type);
+                bool rotatable = CsaiBuildingTypes.PlayerCanRotate(info);
+                if (rotation.HasValue && !rotatable)
+                    throw new ArgumentException($"the game sets the direction of '{info.GetLocalizedTitle()}' itself ({info.m_placementMode} placement), so it can't be rotated");
+                float rotationDegrees = rotation ?? 0f;
+                PlacementOutcome outcome = previewOnly ? CsaiBuildingPlacer.Preview(info, at, rotationDegrees) : CsaiBuildingPlacer.Place(info, at, rotationDegrees);
+                return CsaiJson.Ok(
+                    "type", info.GetLocalizedTitle(),
+                    "placement", info.m_placementMode.ToString(),
+                    "rotatable", rotatable,
+                    "built", !previewOnly && outcome.Succeeded,
+                    "building", (int)outcome.Building,
+                    "errors", outcome.Errors,
+                    "cost_cents", outcome.CostCents,
+                    "x", (double)outcome.Position.x,
+                    "z", (double)outcome.Position.z,
+                    "angle", (double)outcome.Angle,
+                    "collisions", outcome.Collisions);
             });
         }
 

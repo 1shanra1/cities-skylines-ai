@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from agents import AGENTS, AgentCli, AgentRun, minimal_environment
+from problems import STATE_FOLDER_VARIABLE
 
 REPOSITORY = Path(__file__).resolve().parent.parent
 PROMPTS = REPOSITORY / "harness" / "prompts"
@@ -37,6 +38,10 @@ class RunFolders:
     @property
     def game_cli(self) -> Path:
         return self.live / "bin"
+
+    @property
+    def game_state(self) -> Path:
+        return self.live / "game-state"
 
     def keep_workspace(self) -> None:
         shutil.move(self.workspace, self.logs / "workspace")
@@ -69,6 +74,7 @@ def install_game_cli(bin_folder: Path) -> None:
 def agent_environment(agent: AgentCli, folders: RunFolders) -> dict[str, str]:
     environment = minimal_environment() | agent.environment()
     environment["PATH"] = f"{folders.game_cli}{os.pathsep}{environment['PATH']}"
+    environment[STATE_FOLDER_VARIABLE] = str(folders.game_state)
     return environment
 
 
@@ -123,6 +129,7 @@ def record(run_folder: Path, agent: AgentCli, run: AgentRun, command: list[str])
         "agent": agent.name,
         "started": datetime.now().isoformat(timespec="seconds"),
         "max_turns": run.max_turns,
+        "model": run.model or agent.model,
         "task": run.task,
         "system_prompt": run.system_prompt,
         "command": command,
@@ -156,7 +163,8 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--agent", choices=sorted(AGENTS), default="claude-code")
     parser.add_argument("--task", type=Path, default=PROMPTS / "smoke-test.md", help="file with the first message to the agent")
     parser.add_argument("--system-prompt", type=Path, default=PROMPTS / "system.md", help="file added to the agent's own system prompt")
-    parser.add_argument("--max-turns", type=int, default=30)
+    parser.add_argument("--model", help="model for the agent CLI to use; its own default if left out")
+    parser.add_argument("--max-turns", type=int, help="stop after this many turns; no limit if left out")
     parser.add_argument("--dry-run", action="store_true", help="print the command instead of starting the agent")
     return parser.parse_args()
 
@@ -181,6 +189,7 @@ def main() -> int:
         system_prompt=arguments.system_prompt.read_text(),
         workspace=folders.workspace,
         max_turns=arguments.max_turns,
+        model=arguments.model,
     )
     if arguments.dry_run:
         print(shlex.join(agent.command(run)))

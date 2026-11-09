@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Globalization;
 using ColossalFramework;
+using ColossalFramework.Math;
 using UnityEngine;
 
 namespace CitiesSkylinesAI
@@ -31,6 +32,7 @@ namespace CitiesSkylinesAI
         private const int PiecesWhereARoadSimplyContinues = 2;
         private const int SegmentSlotsPerJunction = 8;
         private const int MostSegmentsFollowed = 5000;
+        private const int CurveSamples = 16;
 
         public static NetworkRows InArea(AreaOnGround area)
         {
@@ -100,6 +102,7 @@ namespace CitiesSkylinesAI
 
         private static string SegmentRow(ushort id, NetSegment segment, bool insideArea)
         {
+            NetManager networks = Singleton<NetManager>.instance;
             NetInfo info = segment.Info;
             bool forwardOnly = info.m_hasForwardVehicleLanes && !info.m_hasBackwardVehicleLanes;
             bool backwardOnly = info.m_hasBackwardVehicleLanes && !info.m_hasForwardVehicleLanes;
@@ -114,8 +117,25 @@ namespace CitiesSkylinesAI
                 forwardOnly || backwardOnly ? 1 : 0,
                 flowsFromStartToEnd ? 1 : 0,
                 info.m_forwardVehicleLaneCount + info.m_backwardVehicleLaneCount,
-                segment.m_averageLength,
+                LengthAlong(segment, networks),
                 insideArea ? 1 : 0);
+        }
+
+        public static float LengthAlong(NetSegment segment, NetManager networks)
+        {
+            Vector3 start = networks.m_nodes.m_buffer[segment.m_startNode].m_position;
+            Vector3 end = networks.m_nodes.m_buffer[segment.m_endNode].m_position;
+            NetSegment.CalculateMiddlePoints(start, segment.m_startDirection, end, segment.m_endDirection, true, true, out Vector3 middle1, out Vector3 middle2);
+            Bezier3 curve = new Bezier3(start, middle1, middle2, end);
+            float length = 0f;
+            Vector3 previous = start;
+            for (int step = 1; step <= CurveSamples; step++)
+            {
+                Vector3 next = curve.Position((float)step / CurveSamples);
+                length += VectorUtils.LengthXZ(next - previous);
+                previous = next;
+            }
+            return length;
         }
 
         private static string JunctionRow(ushort id, NetNode node, AreaOnGround area)
@@ -125,7 +145,7 @@ namespace CitiesSkylinesAI
 
         private static string LevelOf(NetInfo info)
         {
-            if (info.m_netAI.IsUnderground())
+            if (info.m_netAI.IsUnderground() || info.m_class.m_layer == ItemClass.Layer.WaterPipes)
                 return "tunnel";
             return info.m_netAI.IsOverground() ? "raised" : "ground";
         }

@@ -18,7 +18,8 @@ class AgentRun:
     task: str
     system_prompt: str
     workspace: Path
-    max_turns: int
+    max_turns: int | None
+    model: str | None = None
 
 
 class AgentCli(Protocol):
@@ -53,10 +54,10 @@ class ClaudeCode:
     def command(self, run: AgentRun) -> list[str]:
         return [
             "claude", "--print", run.task,
-            "--model", self.model,
+            "--model", run.model or self.model,
             "--append-system-prompt", run.system_prompt,
             "--output-format", "stream-json", "--verbose",
-            "--max-turns", str(run.max_turns),
+            *self.turn_limit(run),
             "--permission-mode", "dontAsk",
             "--tools", self.built_in_tools,
             "--allowedTools", self.game_commands, *self.workspace_files,
@@ -66,6 +67,9 @@ class ClaudeCode:
             "--settings", json.dumps(self.settings),
             "--no-session-persistence",
         ]
+
+    def turn_limit(self, run: AgentRun) -> list[str]:
+        return [] if run.max_turns is None else ["--max-turns", str(run.max_turns)]
 
     def environment(self) -> dict[str, str]:
         return {"CLAUDE_CONFIG_DIR": str(self.config_folder)} | self.account_sync_off

@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.IO;
+using System.Reflection;
 using ColossalFramework;
 using UnityEngine;
 
@@ -13,7 +14,7 @@ namespace CitiesSkylinesAI
         public float Width;
         public float Rotation;
         public float Tilt;
-        public bool ShowZones;
+        public LookOverlay Overlay;
     }
 
     public struct CameraPose
@@ -78,24 +79,32 @@ namespace CitiesSkylinesAI
             CameraPose original = CameraPose.Of(controller, camera);
             TerrainManager terrain = Singleton<TerrainManager>.instance;
             bool zonesWereShown = terrain.RenderZones;
+            InfoViewChoice originalInfoView = InfoViewChoice.Current();
             Singleton<RenderManager>.instance.RequiredAspect = SquareImage;
             try
             {
                 controller.enabled = false;
-                terrain.RenderZones = view.ShowZones;
+                terrain.RenderZones = view.Overlay == LookOverlay.Zones;
+                InfoViewChoice.For(view.Overlay).Apply();
                 original.SwitchOffBlurAndHaze();
                 for (int frame = 0; frame < FramesForDetailToLoad; frame++)
                 {
                     Hold(camera, view);
                     yield return new WaitForEndOfFrame();
                 }
+                yield return null;
                 Hold(camera, view);
-                File.WriteAllBytes(path, Render(camera, pixels));
+                using (FrameTarget target = new FrameTarget(camera, pixels))
+                {
+                    yield return new WaitForEndOfFrame();
+                    File.WriteAllBytes(path, target.ReadPng());
+                }
             }
             finally
             {
                 Singleton<RenderManager>.instance.RequiredAspect = AutomaticAspect;
                 terrain.RenderZones = zonesWereShown;
+                originalInfoView.Apply();
                 original.RestoreTo(controller, camera);
             }
         }
@@ -114,34 +123,69 @@ namespace CitiesSkylinesAI
             float heightAboveTarget = distance * Mathf.Sin(view.Tilt * Mathf.Deg2Rad);
             Singleton<RenderManager>.instance.CameraHeight = Mathf.Max(heightAboveTarget, distance * LowestLodHeightPerMetreOfDistance);
         }
+    }
 
-        private static byte[] Render(Camera camera, int pixels)
+    public sealed class FrameTarget : IDisposable
+    {
+        private static readonly FieldInfo UndergroundTexture = typeof(UndergroundView).GetField("m_undergroundRGBD", BindingFlags.NonPublic | BindingFlags.Instance);
+
+        private readonly Camera _camera;
+        private readonly Rect _originalRect;
+        private readonly RenderTexture _highRange;
+        private readonly UndergroundView _underground;
+        private readonly int _pixels;
+
+        public FrameTarget(Camera camera, int pixels)
         {
-            RenderTexture highRange = new RenderTexture(pixels, pixels, 32, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
-            RenderTexture displayRange = new RenderTexture(pixels, pixels, 0);
-            Texture2D image = new Texture2D(pixels, pixels, TextureFormat.RGB24, false);
-            Rect originalRect = camera.rect;
+            _camera = camera;
+            _pixels = pixels;
+            _originalRect = camera.rect;
+            _highRange = new RenderTexture(pixels, pixels, 32, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
+            camera.targetTexture = _highRange;
+            camera.rect = new Rect(0f, 0f, 1f, 1f);
+            _underground = camera.GetComponentInChildren<UndergroundView>();
+            Camera.onPreCull += MatchUndergroundFrame;
+        }
+
+        private void MatchUndergroundFrame(Camera rendering)
+        {
+            if (_underground == null || rendering.gameObject != _underground.gameObject || rendering.targetTexture == null)
+                return;
+            RenderTexture screenSized = (RenderTexture)UndergroundTexture.GetValue(_underground);
+            if (screenSized != null && screenSized.width == _pixels && screenSized.height == _pixels)
+                return;
+            RenderTexture square = RenderTexture.GetTemporary(_pixels, _pixels, 24, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
+            if (screenSized != null)
+                RenderTexture.ReleaseTemporary(screenSized);
+            UndergroundTexture.SetValue(_underground, square);
+            rendering.targetTexture = square;
+        }
+
+        public byte[] ReadPng()
+        {
+            RenderTexture displayRange = new RenderTexture(_pixels, _pixels, 0);
+            Texture2D image = new Texture2D(_pixels, _pixels, TextureFormat.RGB24, false);
             try
             {
-                camera.targetTexture = highRange;
-                camera.rect = new Rect(0f, 0f, 1f, 1f);
-                Singleton<RenderManager>.instance.UpdateCameraInfo();
-                camera.Render();
-                Graphics.Blit(highRange, displayRange);
-
+                Graphics.Blit(_highRange, displayRange);
                 RenderTexture.active = displayRange;
-                image.ReadPixels(new Rect(0f, 0f, pixels, pixels), 0, 0);
+                image.ReadPixels(new Rect(0f, 0f, _pixels, _pixels), 0, 0);
                 return image.EncodeToPNG();
             }
             finally
             {
-                camera.targetTexture = null;
-                camera.rect = originalRect;
                 RenderTexture.active = null;
-                UnityEngine.Object.Destroy(highRange);
                 UnityEngine.Object.Destroy(displayRange);
                 UnityEngine.Object.Destroy(image);
             }
+        }
+
+        public void Dispose()
+        {
+            Camera.onPreCull -= MatchUndergroundFrame;
+            _camera.targetTexture = null;
+            _camera.rect = _originalRect;
+            UnityEngine.Object.Destroy(_highRange);
         }
     }
 }

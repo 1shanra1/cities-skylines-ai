@@ -1,5 +1,5 @@
 using System.Collections.Generic;
-using ColossalFramework.Globalization;
+using ColossalFramework;
 using ColossalFramework.Math;
 using UnityEngine;
 
@@ -19,6 +19,7 @@ namespace CitiesSkylinesAI
         public int CostCents;
         public ushort StartJunction;
         public ushort EndJunction;
+        public string[] Collisions;
 
         public bool Succeeded => Errors.Length == 0;
     }
@@ -50,7 +51,9 @@ namespace CitiesSkylinesAI
 
         public static NetworkOutcome Preview(StraightNetwork network)
         {
-            return Create(network, test: true);
+            NetworkOutcome outcome = Create(network, test: true);
+            outcome.Collisions = CsaiCollisions.FromLastCheck();
+            return outcome;
         }
 
         public static NetworkOutcome Build(StraightNetwork network)
@@ -60,6 +63,7 @@ namespace CitiesSkylinesAI
                 return preview;
             NetworkOutcome built = Create(network, test: false);
             built.CostCents = preview.CostCents;
+            built.Collisions = preview.Collisions;
             return built;
         }
 
@@ -68,7 +72,7 @@ namespace CitiesSkylinesAI
             if (point.m_node != 0)
                 return $"joins junction {point.m_node}";
             if (point.m_segment != 0)
-                return $"joins road segment {point.m_segment}, splitting it";
+                return $"joins {CsaiNetworkNames.Of(Singleton<NetManager>.instance.m_segments.m_buffer[point.m_segment].Info)} segment {point.m_segment}, splitting it";
             if (point.m_outside)
                 return "leaves the map as an outside connection";
             return "ends on open ground";
@@ -94,31 +98,11 @@ namespace CitiesSkylinesAI
                 out ushort firstNode, out ushort lastNode, out ushort _, out int cost, out int _);
             return new NetworkOutcome
             {
-                Errors = MessagesFor(errors),
+                Errors = CsaiToolErrors.Messages(errors),
                 CostCents = cost,
                 StartJunction = firstNode,
                 EndJunction = lastNode,
             };
-        }
-
-        private static string[] MessagesFor(ToolBase.ToolErrors errors)
-        {
-            List<string> messages = new List<string>();
-            for (ulong bit = 1; bit != 0 && bit <= (ulong)ToolBase.ToolErrors.LastVisibleError; bit <<= 1)
-            {
-                ToolBase.ToolErrors error = (ToolBase.ToolErrors)bit;
-                if ((errors & error & ToolBase.ToolErrors.VisibleErrors) != 0)
-                    messages.Add(InGameText(error));
-            }
-            if (messages.Count == 0 && errors != ToolBase.ToolErrors.None)
-                messages.Add($"the game refused without a visible reason ({errors})");
-            return messages.ToArray();
-        }
-
-        private static string InGameText(ToolBase.ToolErrors error)
-        {
-            string key = error.ToString();
-            return Locale.Exists("TOOL_ERROR", key) ? Locale.Get("TOOL_ERROR", key) : key;
         }
     }
 }

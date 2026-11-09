@@ -5,6 +5,9 @@ import sys
 from pathlib import Path
 
 from network_lines import CONTINUES_OUTSIDE, Line, NetworkGraph, parse_junctions, parse_segments
+from build_menu import BuildingType, details, front_heading, game_rotation, parse_building_types
+from problems import changes, full_list, last_reported, parse_problems, remember
+from collisions import collision_lines
 from map_grid import TILE_METRES, GroundArea, append_legend, buildable_area, draw_grid, draw_tiles, tiles_from
 from zone_blocks import LETTER_BY_ZONE_CODE, NO_CELL, UNZONED, UNZONED_CODE, ZoneBlock, heading, parse_blocks, snapped_far_corner
 
@@ -20,10 +23,17 @@ SCREENSHOT_REPLY_TIMEOUT_SECONDS = 40
 STRAIGHT_DOWN = 90.0
 DEFAULT_PIXELS = 1536
 FACING_POSITIVE_Z = 0.0
+PLAIN = "plain"
+ZONES = "zones"
+ELECTRICITY = "electricity"
+WATER = "water"
+INFO_VIEW_TOOLS = {ELECTRICITY: "power line", WATER: "water pipe"}
 
 
 class GameError(Exception):
-    pass
+    def __init__(self, message: str, details: dict | None = None):
+        super().__init__(message)
+        self.details = details or {}
 
 
 def send(*fields, reply_timeout: float | None = QUICK_REPLY_TIMEOUT_SECONDS) -> dict:
@@ -40,7 +50,7 @@ def send(*fields, reply_timeout: float | None = QUICK_REPLY_TIMEOUT_SECONDS) -> 
 
     answer = json.loads(reply)
     if not answer["ok"]:
-        raise GameError(answer["error"])
+        raise GameError(answer["error"], answer)
     return answer
 
 
@@ -75,8 +85,42 @@ def stats(arguments: argparse.Namespace) -> str:
 def advance_time(arguments: argparse.Namespace) -> str:
     if arguments.days <= 0:
         raise GameError("days must be greater than 0")
-    answer = send("advance_time", arguments.days, reply_timeout=WAIT_UNTIL_THE_MOD_ANSWERS)
-    return f"Ran from {answer['start_date']} to {answer['end_date']}. The game is paused."
+    unlocked_before = everything_unlocked()
+    try:
+        answer = send("advance_time", arguments.days, reply_timeout=WAIT_UNTIL_THE_MOD_ANSWERS)
+    except GameError as stall:
+        raise GameError("\n".join([str(stall), *milestone_notes(stall.details.get("milestones", []), unlocked_before)]))
+    lines = [f"Ran from {answer['start_date']} to {answer['end_date']}. The game is paused."]
+    return "\n".join(lines + milestone_notes(answer["milestones"], unlocked_before))
+
+
+def everything_unlocked() -> dict[str, set[str]]:
+    menu = send("building_types")
+    buildings = parse_building_types(menu["types"], menu["tooltips"])
+    tiles = send("map_tiles")["states"]
+    return {
+        "buildings": {building.name for building in buildings if building.unlocked},
+        "networks": set(send("network_types")["unlocked"]),
+        "zone types": {title for code, title, unlocked, *_ in (row.split(FIELD_SEPARATOR) for row in send("zone_types")["types"]) if unlocked == "1"},
+        "tiles you can buy": {str(index) for index, state in enumerate(tiles) if state == "can_buy"},
+    }
+
+
+def milestone_notes(milestones: list[str], unlocked_before: dict[str, set[str]]) -> list[str]:
+    if not milestones:
+        return []
+    unlocked_after = everything_unlocked()
+    notes = []
+    for row in milestones:
+        name, reward = row.split(FIELD_SEPARATOR)
+        notes.append(f"MILESTONE UNLOCKED: {name}. Reward: {format_money(int(reward) * 100)}. The game closed its milestone pop-up and kept running.")
+    newly = [f"{kind}: {', '.join(sorted(unlocked_after[kind] - unlocked_before[kind]))}"
+             for kind in unlocked_after if kind != "tiles you can buy" and unlocked_after[kind] - unlocked_before[kind]]
+    notes.append("Now unlocked: " + ("; ".join(newly) if newly else "nothing new in the build menu, networks or zone types") + ".")
+    buyable_before, buyable_after = len(unlocked_before["tiles you can buy"]), len(unlocked_after["tiles you can buy"])
+    if buyable_after != buyable_before:
+        notes.append(f"Tiles you can buy: {buyable_after} (was {buyable_before}).")
+    return notes
 
 
 def build_network(arguments: argparse.Namespace) -> str:
@@ -89,6 +133,7 @@ def build_network(arguments: argparse.Namespace) -> str:
     if answer["errors"]:
         refusal = "The game would refuse it" if arguments.preview else "The game refused it"
         lines.append(f"{refusal}: {'; '.join(answer['errors'])}")
+    lines += collision_lines(answer["collisions"], arguments.preview, refused=bool(answer["errors"]))
     if not arguments.preview and not answer["built"]:
         raise GameError("\n".join(lines))
     return "\n".join(lines)
@@ -112,15 +157,15 @@ def network_end(label: str, x: float, z: float, description: str, requested: lis
     return line + "."
 
 
-def capture(image: Path, area: GroundArea, rotation: float, tilt: float, pixels: int, zones: bool = False) -> None:
-    send("look", area.centre_x, area.centre_z, area.width, rotation, tilt, pixels, image, "zones" if zones else "plain",
+def capture(image: Path, area: GroundArea, rotation: float, tilt: float, pixels: int, overlay: str = PLAIN) -> None:
+    send("look", area.centre_x, area.centre_z, area.width, rotation, tilt, pixels, image, overlay,
          reply_timeout=SCREENSHOT_REPLY_TIMEOUT_SECONDS)
 
 
 def look(arguments: argparse.Namespace) -> str:
     image = arguments.out.resolve()
     area = GroundArea(*arguments.centre, arguments.width)
-    capture(image, area, rotation=arguments.rotation, tilt=arguments.tilt, pixels=arguments.pixels, zones=arguments.zones)
+    capture(image, area, rotation=arguments.rotation, tilt=arguments.tilt, pixels=arguments.pixels, overlay=overlay_of(arguments))
     lines = [f"Saved {image} ({arguments.pixels} × {arguments.pixels} pixels)."]
     if arguments.tilt == STRAIGHT_DOWN and arguments.rotation == FACING_POSITIVE_Z:
         lines.append(f"It looks straight down on x {area.min_x:.0f} to {area.max_x:.0f} and z {area.min_z:.0f} to {area.max_z:.0f}. Up in the image is +z and right is +x.")
@@ -135,12 +180,35 @@ def look(arguments: argparse.Namespace) -> str:
         lines[0] = f"Saved {image} ({width} × {height} pixels)."
         lines.append(f"It shows the zone grid the way the game draws it while the zoning tool is open. "
                      f"A strip below the map, {height - arguments.pixels} pixels high, shows the colour of each unlocked zone type; unzoned cells have grid lines only.")
+    view = overlay_of(arguments)
+    if view in INFO_VIEW_TOOLS:
+        width, height = append_legend(image, info_view_colours(view))
+        lines[0] = f"Saved {image} ({width} × {height} pixels)."
+        lines.append(f"It shows the game's {view} view, the one the game opens while the {INFO_VIEW_TOOLS[view]} tool is selected. "
+                     f"A strip below the map, {height - arguments.pixels} pixels high, shows the view's legend.")
     return "\n".join(lines)
+
+
+def overlay_of(arguments: argparse.Namespace) -> str:
+    if arguments.zones:
+        return ZONES
+    if arguments.electricity:
+        return ELECTRICITY
+    return WATER if arguments.water else PLAIN
+
+
+def info_view_colours(view: str) -> list[tuple[str, tuple[int, int, int]]]:
+    rows = [row.split(FIELD_SEPARATOR) for row in send("info_view_legend", view)["legend"]]
+    return [(f"{group}: {entry}", rgb(colour)) for group, entry, colour in rows]
+
+
+def rgb(colour: str) -> tuple[int, int, int]:
+    return tuple(int(colour[i:i + 2], 16) for i in (0, 2, 4))
 
 
 def zone_colours() -> list[tuple[str, tuple[int, int, int]]]:
     rows = [row.split(FIELD_SEPARATOR) for row in send("zone_types")["types"]]
-    return [(title, tuple(int(colour[i:i + 2], 16) for i in (0, 2, 4)))
+    return [(title, rgb(colour))
             for code, title, is_unlocked, *_, colour in rows if is_unlocked == "1" and code != UNZONED_CODE]
 
 
@@ -213,6 +281,30 @@ def network_row(item: Line) -> list[str]:
     joint = " → " if sample.one_way else " — "
     return [str(item.id), sample.type, sample.level, direction, str(sample.lanes) if has_lanes else "-",
             joint.join(end_names), f"{item.length:.0f} m"]
+
+
+def problems(arguments: argparse.Namespace) -> str:
+    found = parse_problems(send("problems")["problems"])
+    remember(found)
+    if arguments.centre:
+        area = GroundArea(*arguments.centre, arguments.width)
+        found = [problem for problem in found if area.contains((problem.x, problem.z))]
+    return "\n".join(full_list(found))
+
+
+def electricity(arguments: argparse.Namespace) -> str:
+    return "\n".join(send("electricity")["lines"])
+
+
+def water(arguments: argparse.Namespace) -> str:
+    return "\n".join(send("water")["lines"])
+
+
+def problem_changes() -> list[str]:
+    now = parse_problems(send("problems")["problems"])
+    lines = changes(last_reported(), now)
+    remember(now)
+    return lines
 
 
 def zone_types(arguments: argparse.Namespace) -> str:
@@ -293,6 +385,54 @@ def zone_reach(answer: dict, arguments: argparse.Namespace, start: tuple[float, 
     if not answer["on_cell"]:
         return reach + f". The start {format_point(*arguments.start)} is not on a zone cell, so the rectangle runs along the x and z axes."
     return reach + ", on the grid of the cell at the start."
+
+
+def building_types(arguments: argparse.Namespace) -> str:
+    answer = send("building_types")
+    types = parse_building_types(answer["types"], answer["tooltips"])
+    if arguments.name:
+        matches = [building for building in types if building.name.lower() == arguments.name.lower()]
+        if not matches:
+            raise GameError(f"no building called '{arguments.name}'")
+        return "\n".join(details(matches[0]))
+    unlocked = [building for building in types if building.unlocked]
+    locked = [building for building in types if not building.unlocked]
+    lines = ["unlocked", *table(["name", "menu", "cost", "upkeep", "size", "placed"], [
+        [b.name, b.service, b.value("cost"), b.value("upkeep"), b.size, b.placed] for b in by_menu(unlocked)])]
+    if locked:
+        lines += ["", "locked", *table(["name", "menu", "unlocks when", "progress"], [
+            [b.name, b.service, b.requirement, f"{b.current} / {b.target}"] for b in by_menu(locked)])]
+    lines += ["", "csai building_types NAME shows one building's full description, as its tooltip in the build menu does."]
+    return "\n".join(lines)
+
+
+def by_menu(types: list[BuildingType]) -> list[BuildingType]:
+    menus = list(dict.fromkeys(building.service for building in types))
+    return sorted(types, key=lambda building: menus.index(building.service))
+
+
+def place_building(arguments: argparse.Namespace) -> str:
+    rotation = "auto" if arguments.rotation is None else game_rotation(arguments.rotation)
+    mode = "preview" if arguments.preview else "build"
+    answer = send("place_building", arguments.type, *arguments.at, rotation, mode)
+    position = (answer["x"], answer["z"])
+    where = f"at {format_point(*position)}, front facing {front_heading(answer['angle']):.0f}°"
+    if distance_to(arguments.at, position) > SNAP_NOTICE_DISTANCE:
+        where += f" (moved from {format_point(*arguments.at)})"
+    cost = format_money(answer["cost_cents"])
+    if arguments.preview:
+        lines = [f"Preview of {answer['type']} {where}: it would cost {cost}. Nothing was built."]
+    elif answer["built"]:
+        lines = [f"Built {answer['type']} as building {answer['building']} {where}, for {cost}."]
+    else:
+        lines = [f"Did not build {answer['type']}."]
+    if answer["errors"]:
+        refusal = "The game would refuse it" if arguments.preview else "The game refused it"
+        lines.append(f"{refusal}: {'; '.join(answer['errors'])}")
+    lines += collision_lines(answer["collisions"], arguments.preview, refused=bool(answer["errors"]))
+    if not arguments.preview and not answer["built"]:
+        raise GameError("\n".join(lines))
+    return "\n".join(lines)
 
 
 def table(headings: list[str], rows: list[list[str]]) -> list[str]:
@@ -387,6 +527,46 @@ Examples:
   csai zone "<a zone type>" --fill 100 -300"""
 
 
+PROBLEMS_GUIDE = """\
+List the problems the game marks with icons over buildings, road segments and
+junctions, in the game's own words, grouped by problem and then by street.
+Something that isn't on a street is grouped under its own name instead, such
+as the name of the building or network. Each problem has one of the game's
+three severities: normal, major or fatal.
+
+After every other csai command, problems that appeared or cleared since your
+previous command are listed at the end of its output."""
+
+
+PLACE_BUILDING_GUIDE = """\
+Place one building from the build menu, or check it first with --preview.
+csai building_types lists the buildings and how each one is placed.
+
+--at X Z
+  The point on the ground where you want it, like the point under the mouse.
+  How the game uses that point depends on the building:
+  - next to a road: it snaps onto the zone grid beside a road near the point
+    and faces the road
+  - on a shore: it moves onto the shore near the point and lines up with it
+  - anything else stays where you put it
+--rotation DEGREES
+  The direction the building's front faces, as a heading: 0 is +z, 90 is +x,
+  180 is -z, 270 is -x. Only for buildings the game lets you rotate; for the
+  rest the game sets the direction. A building that snaps onto a shore lines
+  up with the shore instead. Default 0.
+
+The output gives the final position, the direction the front faces and the
+cost. If the game refuses, it gives the game's own reason.
+
+Like a player's build, it demolishes ordinary buildings in its way, such as
+houses, shops and factories that grew on zones; the output lists them. Anything
+else in its way makes the game refuse, and the output names what is in the
+way.
+
+Example:
+  csai place_building "<a building>" --at 100 -300 --preview"""
+
+
 BUILD_NETWORK_GUIDE = """\
 Build one straight piece of road, pipe, power line or other network between two
 points, or check it first with --preview.
@@ -401,6 +581,11 @@ when it moved from the point you gave.
 
 Only the two ends join other networks. A piece that crosses another road
 partway along is refused, the same as in the game.
+
+Like a player's build, it demolishes ordinary buildings in its way, such as
+houses, shops and factories that grew on zones; the output lists them. Anything
+else in its way makes the game refuse, and the output names what is in the
+way.
 
 The game checks every build. If it refuses, the output gives the game's own
 reason, such as a steep slope or a collision.
@@ -422,6 +607,14 @@ Choose what the picture shows:
   --rotation DEGREES
                    the way the camera faces: 0 faces +z (the default),
                    90 faces +x, 180 faces -z, 270 faces -x.
+  --zones          the zone grid, the way the game draws it while the
+                   zoning tool is open
+  --electricity    the game's electricity view, the one the game opens
+                   while the power line tool is selected
+  --water          the game's water view, the one the game opens while the
+                   water pipe tool is selected
+The --zones, --electricity and --water pictures carry a legend strip below
+the map.
 
 Straight-down pictures facing +z have up = +z and right = +x, and carry a grid
 labelled with world coordinates, so you can read positions off them. Any other
@@ -474,8 +667,37 @@ def parse_arguments() -> argparse.Namespace:
     view.add_argument("--pixels", type=int, default=DEFAULT_PIXELS, help="picture width and height in pixels")
     view.add_argument("--out", type=Path, default=Path("look.png"), help="where to save the PNG")
     view.add_argument("--no-grid", action="store_true", help="leave out the coordinate grid")
-    view.add_argument("--zones", action="store_true", help="show the zone grid, as the game does while zoning")
+    overlays = view.add_mutually_exclusive_group()
+    overlays.add_argument("--zones", action="store_true", help="show the zone grid, as the game does while zoning")
+    overlays.add_argument("--electricity", action="store_true", help="show the game's electricity view")
+    overlays.add_argument("--water", action="store_true", help="show the game's water view")
     view.set_defaults(handler=look)
+
+    menu = commands.add_parser("building_types", help="list the buildings in the build menu, unlocked and locked")
+    menu.add_argument("name", nargs="?", help="show one building's full description")
+    menu.set_defaults(handler=building_types)
+
+    placing = commands.add_parser("place_building", help="place one building from the build menu",
+                                  description=PLACE_BUILDING_GUIDE, formatter_class=argparse.RawDescriptionHelpFormatter)
+    placing.add_argument("type", help="the building's name as the game shows it. csai building_types lists them")
+    placing.add_argument("--at", nargs=2, type=float, metavar=("X", "Z"), required=True, help="where to place it")
+    placing.add_argument("--rotation", type=float, metavar="DEGREES", help="heading the front faces, for buildings you can rotate")
+    placing.add_argument("--preview", action="store_true", help="report cost and problems without building")
+    placing.set_defaults(handler=place_building)
+
+    trouble = commands.add_parser("problems", help="list every problem icon in the city, grouped by problem and street",
+                                  description=PROBLEMS_GUIDE, formatter_class=argparse.RawDescriptionHelpFormatter)
+    trouble.add_argument("--centre", nargs=2, type=float, metavar=("X", "Z"), help="only list problems in this area")
+    trouble.add_argument("--width", type=float, default=1920.0, metavar="METRES", help="width of the square area, in metres")
+    trouble.set_defaults(handler=problems)
+
+    commands.add_parser("electricity", help="the numbers on the game's electricity view panel",
+                        description="Print the numbers the game shows on its electricity view panel, in the game's own words. "
+                                    "csai look --electricity shows the same view as a picture.").set_defaults(handler=electricity)
+
+    commands.add_parser("water", help="the numbers on the game's water view panel",
+                        description="Print the numbers the game shows on its water view panel, in the game's own words. "
+                                    "csai look --water shows the same view as a picture.").set_defaults(handler=water)
 
     commands.add_parser("zone_types", help="list the zone types, unlocked and locked").set_defaults(handler=zone_types)
 
@@ -503,12 +725,24 @@ def parse_arguments() -> argparse.Namespace:
 
 def main() -> int:
     arguments = parse_arguments()
+    exit_code = 0
     try:
         print(arguments.handler(arguments))
     except GameError as error:
         print(f"Error: {error}", file=sys.stderr)
-        return 1
-    return 0
+        exit_code = 1
+    if arguments.handler is not problems:
+        report_problem_changes()
+    return exit_code
+
+
+def report_problem_changes() -> None:
+    try:
+        lines = problem_changes()
+    except GameError:
+        return
+    if lines:
+        print("\n" + "\n".join(lines))
 
 
 if __name__ == "__main__":

@@ -41,11 +41,14 @@ namespace CitiesSkylinesAI
                     Width = arguments.Number(2),
                     Rotation = arguments.Number(3),
                     Tilt = arguments.Number(4),
-                    ShowZones = arguments.Flag(7, "zones", "plain"),
+                    Overlay = arguments.Choice<LookOverlay>(7),
                 },
                 pixels: (int)arguments.Number(5),
                 path: arguments.Text(6)) },
             { "zone_types", arguments => CsaiCommands.ZoneTypes() },
+            { "info_view_legend", arguments => CsaiCommands.InfoViewLegend(arguments.Choice<LookOverlay>(0)) },
+            { "electricity", arguments => CsaiCommands.Electricity() },
+            { "water", arguments => CsaiCommands.Water() },
             { "zone_blocks", arguments => CsaiCommands.ZoneBlocks(new AreaOnGround
                 {
                     CentreX = arguments.Number(0),
@@ -57,6 +60,13 @@ namespace CitiesSkylinesAI
                 from: arguments.Point(1),
                 to: arguments.Point(3),
                 fill: arguments.Flag(5, "fill", "rectangle")) },
+            { "problems", arguments => CsaiCommands.Problems() },
+            { "building_types", arguments => CsaiCommands.BuildingTypes() },
+            { "place_building", arguments => CsaiCommands.PlaceBuilding(
+                type: arguments.Text(0),
+                at: arguments.Point(1),
+                rotation: arguments.Text(3) == "auto" ? (float?)null : arguments.Number(3),
+                previewOnly: arguments.Flag(4, "preview", "build")) },
         };
 
         private const int PortAttempts = 25;
