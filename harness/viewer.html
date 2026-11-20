@@ -199,7 +199,8 @@ function icon(name) {
   return drawing(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`)
 }
 
-function modelMark() {
+function modelMark(model) {
+  if (!model.startsWith("claude")) return null
   const mark = make("img")
   mark.src = "/assets/claude.svg"
   mark.alt = "Claude"
@@ -207,12 +208,24 @@ function modelMark() {
 }
 
 function plannerFor(model) {
-  return Object.keys(PLANNERS).find((name) => (model || "").startsWith(name)) || ""
+  const normalized = (model || "").replace(/^gemini-\d+-/, "gemini-")
+  return Object.keys(PLANNERS).find((name) => normalized.startsWith(name)) || ""
+}
+
+function titleWord(word) {
+  return word ? word[0].toUpperCase() + word.slice(1) : ""
 }
 
 function modelName(model) {
+  if (model.startsWith("gemini-")) {
+    const parts = model.split("-")
+    const tier = ["minimal", "low", "medium", "high", "xhigh"].includes(parts.at(-1)) ? parts.pop() : ""
+    const base = parts.map(titleWord).join(" ")
+    const label = tier === "xhigh" ? "XHigh" : titleWord(tier)
+    return tier ? `${base} (${label})` : base
+  }
   const [family, ...version] = model.replace(/^claude-/, "").split("-")
-  return family[0].toUpperCase() + family.slice(1) + " " + version.join(".")
+  return titleWord(family) + (version.length ? " " + version.join(".") : "")
 }
 
 function paint(name) {
@@ -591,7 +604,10 @@ function hero(run) {
     entry.appendChild(make("dd")).append(...value)
   }
   fact("Started", day(run.started, true))
-  if (run.model) fact("Model", modelMark(), modelName(run.model))
+  if (run.model) {
+    const mark = modelMark(run.model)
+    fact("Model", ...(mark ? [mark] : []), modelName(run.model))
+  }
   fact("Took", took(run))
   facts.lastChild.lastChild.id = "took"
   return banner

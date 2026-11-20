@@ -17,7 +17,6 @@ PROMPTS = REPOSITORY / "harness" / "prompts"
 RUNS = REPOSITORY / "runs"
 LIVE_RUNS = Path("/private/tmp/agent-runs")
 GAME_CLI = REPOSITORY / "harness" / "csai.py"
-PREVIEW_CHARACTERS = 160
 START_MAP = "start-map.png"
 BRIEFING_AT_DRY_RUN = "(the start-of-run briefing is read from the game when the run starts)"
 
@@ -66,7 +65,7 @@ def install_game_cli(bin_folder: Path) -> None:
     launcher = bin_folder / "csai"
     launcher.write_text(
         "#!/bin/sh\n"
-        f'exec uv run --quiet --project {shlex.quote(str(REPOSITORY))} python {shlex.quote(str(GAME_CLI))} "$@"\n'
+        f'exec {shlex.quote(sys.executable)} {shlex.quote(str(GAME_CLI))} "$@"\n'
     )
     launcher.chmod(0o755)
 
@@ -109,12 +108,18 @@ def run_agent(agent: AgentCli, run: AgentRun, folders: RunFolders) -> int:
             transcript.flush()
             if number == 0 and stop_if_exposed(agent, line, process):
                 return 1
-            show_progress(line)
+            show_progress(agent, line)
         return process.wait()
 
 
 def stop_if_exposed(agent: AgentCli, first_line: str, process: subprocess.Popen) -> bool:
-    exposures = agent.exposures(json.loads(first_line))
+    try:
+        first_event = json.loads(first_line)
+    except json.JSONDecodeError:
+        first_event = {}
+    if not isinstance(first_event, dict):
+        first_event = {}
+    exposures = agent.exposures(first_event)
     if not exposures:
         return False
     process.kill()
@@ -137,25 +142,14 @@ def record(run_folder: Path, agent: AgentCli, run: AgentRun, command: list[str])
     (run_folder / "run.json").write_text(json.dumps(details, indent=2))
 
 
-def show_progress(line: str) -> None:
+def show_progress(agent: AgentCli, line: str) -> None:
     try:
         event = json.loads(line)
     except json.JSONDecodeError:
         return
-    for block in event.get("message", {}).get("content", []) if isinstance(event.get("message"), dict) else []:
-        if block.get("type") == "text":
-            print(f"  says: {shorten(block['text'])}")
-        elif block.get("type") == "tool_use":
-            print(f"  runs: {shorten(json.dumps(block.get('input')))}")
-        elif block.get("type") == "tool_result":
-            print(f"  gets: {shorten(str(block.get('content')))}")
-    if event.get("type") == "result":
-        print(f"  finished: {event.get('subtype')}, {event.get('num_turns')} turns, about ${event.get('total_cost_usd', 0):.2f} at API prices (not billed on a subscription)")
-
-
-def shorten(text: str) -> str:
-    single_line = " ".join(text.split())
-    return single_line if len(single_line) <= PREVIEW_CHARACTERS else single_line[:PREVIEW_CHARACTERS] + "…"
+    if isinstance(event, dict):
+        for output in agent.progress_lines(event):
+            print(output)
 
 
 def parse_arguments() -> argparse.Namespace:
