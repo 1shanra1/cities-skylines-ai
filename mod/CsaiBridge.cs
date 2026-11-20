@@ -49,6 +49,7 @@ namespace CitiesSkylinesAI
             { "info_view_legend", arguments => CsaiCommands.InfoViewLegend(arguments.Choice<LookOverlay>(0)) },
             { "electricity", arguments => CsaiCommands.Electricity() },
             { "water", arguments => CsaiCommands.Water() },
+            { "demand", arguments => CsaiCommands.Demand() },
             { "zone_blocks", arguments => CsaiCommands.ZoneBlocks(new AreaOnGround
                 {
                     CentreX = arguments.Number(0),

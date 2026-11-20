@@ -113,6 +113,11 @@ namespace CitiesSkylinesAI
             return CsaiSimulationThread.Run(() => CsaiJson.Ok("lines", CsaiInfoViews.WaterPanel()));
         }
 
+        public static string Demand()
+        {
+            return CsaiSimulationThread.Run(() => CsaiJson.Ok("bars", CsaiDemand.Bars()));
+        }
+
         public static string InfoViewLegend(LookOverlay overlay)
         {
             return CsaiSimulationThread.Run(() => CsaiJson.Ok("legend", CsaiInfoViews.Legend(overlay)));

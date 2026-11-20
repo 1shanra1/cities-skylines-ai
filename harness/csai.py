@@ -302,6 +302,11 @@ def water(arguments: argparse.Namespace) -> str:
     return "\n".join(send("water")["lines"])
 
 
+def demand(arguments: argparse.Namespace) -> str:
+    bars = [row.split(FIELD_SEPARATOR) for row in send("demand")["bars"]]
+    return "\n".join(f"{tooltip} (bar {fill} of 100)" for tooltip, fill in bars)
+
+
 def problem_changes() -> list[str]:
     now = parse_problems(send("problems")["problems"])
     lines = changes(last_reported(), now)
@@ -700,6 +705,10 @@ def parse_arguments() -> argparse.Namespace:
     commands.add_parser("water", help="the numbers on the game's water view panel",
                         description="Print the numbers the game shows on its water view panel, in the game's own words. "
                                     "csai look --water shows the same view as a picture.").set_defaults(handler=water)
+
+    commands.add_parser("demand", help="the game's residential, commercial and industry or office demand bars",
+                        description="Print the game's three zone demand bars: the text the game shows when you point at "
+                                    "each bar, and how full the bar is, from 0 to 100.").set_defaults(handler=demand)
 
     commands.add_parser("zone_types", help="list the zone types, unlocked and locked").set_defaults(handler=zone_types)
 
