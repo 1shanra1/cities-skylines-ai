@@ -4,7 +4,11 @@ FIELD_SEPARATOR = "\t"
 IN_THE_WAY = "in the way"
 DEMOLISHED = "demolished"
 MOST_LISTED = 10
-KIND_WORDS = {"building": ("building", "buildings"), "segment": ("network segment", "network segments")}
+KIND_WORDS = {
+    "building": ("building", "buildings"),
+    "segment": ("network segment", "network segments"),
+    "junction": ("network junction", "network junctions"),
+}
 
 
 @dataclass(frozen=True)
@@ -18,9 +22,9 @@ class Collision:
 
     def describe(self) -> str:
         where = f"({self.x:.1f}, {self.z:.1f})"
-        if self.kind == "segment":
-            return f"{self.name} segment {self.id} {where}"
-        return f"{self.name} {where}"
+        if self.kind == "building":
+            return f"{self.name} {where}"
+        return f"{self.name} {self.kind} {self.id} {where}"
 
 
 def parse_collisions(rows: list[str]) -> list[Collision]:

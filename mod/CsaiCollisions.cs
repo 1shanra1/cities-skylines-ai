@@ -42,7 +42,23 @@ namespace CitiesSkylinesAI
             if (building.Info == null)
                 return null;
             bool important = (bool)IsImportantBuilding.Invoke(null, new object[] { building.Info, id });
-            return Row(important ? InTheWay : Demolished, "building", id, Singleton<BuildingManager>.instance.GetBuildingName(id, InstanceID.Empty), building.m_position);
+            string verdict = important ? InTheWay : Demolished;
+            ushort junction = JunctionCarrying(id);
+            if (junction != 0)
+            {
+                NetNode node = Singleton<NetManager>.instance.m_nodes.m_buffer[junction];
+                return Row(verdict, "junction", junction, CsaiNetworkNames.Of(node.Info), node.m_position);
+            }
+            return Row(verdict, "building", id, Singleton<BuildingManager>.instance.GetBuildingName(id, InstanceID.Empty), building.m_position);
+        }
+
+        private static ushort JunctionCarrying(ushort building)
+        {
+            NetNode[] nodes = Singleton<NetManager>.instance.m_nodes.m_buffer;
+            for (int node = 1; node < nodes.Length; node++)
+                if (nodes[node].m_flags != NetNode.Flags.None && nodes[node].m_building == building)
+                    return (ushort)node;
+            return 0;
         }
 
         private static string SegmentRow(ushort id)
