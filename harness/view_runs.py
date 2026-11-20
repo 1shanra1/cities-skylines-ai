@@ -1,0 +1,263 @@
+import base64
+import io
+import json
+import re
+import time
+from collections import Counter
+from datetime import datetime
+from functools import lru_cache
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from PIL import Image, ImageOps
+
+REPOSITORY = Path(__file__).resolve().parent.parent
+RUNS = REPOSITORY / "runs"
+PAGE = Path(__file__).with_name("viewer.html")
+ASSETS = Path(__file__).with_name("viewer_assets")
+ASSET_TYPES = {".png": "image/png", ".svg": "image/svg+xml"}
+PORT = 8765
+TASK_DIVIDER = "\n---\n"
+THUMBNAIL_PIXELS = 160
+QUIET_SECONDS = 600
+CITY_FACTS = {
+    "population": re.compile(r"Population: ([\d,]+)"),
+    "money": re.compile(r"Money: (\S+)"),
+    "date": re.compile(r"(?:In-game date: |Ran from \S+ \S+ to )(\d{4}-\d\d-\d\d)"),
+}
+MILESTONE = re.compile(r"MILESTONE UNLOCKED: (.+?)\. Reward: (\S+?)\.(?:\s|$)")
+GAME_COMMAND = re.compile(r"csai\s+(\S+)")
+COMMAND_CATEGORIES = {
+    "build_network": "road", "zone": "zone", "place_building": "building", "advance_time": "time",
+    "look": "look", "map": "look", "stats": "check", "problems": "check", "electricity": "check",
+    "water": "check", "find": "check", "zones": "check", "network_types": "learn",
+    "building_types": "learn", "zone_types": "learn", "--help": "learn", "-h": "learn",
+}
+BUILDING_CATEGORIES = ("road", "zone", "building")
+CATEGORY_PRIORITY = ("time", "look", "check", "learn")
+
+
+def run_ids() -> list[str]:
+    return sorted((folder.name for folder in RUNS.iterdir() if (folder / "transcript.jsonl").exists()), reverse=True)
+
+
+def read_run(run_id: str) -> dict:
+    return parse_run(run_id, (RUNS / run_id / "transcript.jsonl").stat().st_mtime_ns)
+
+
+@lru_cache(maxsize=64)
+def parse_run(run_id: str, modified: int) -> dict:
+    folder = RUNS / run_id
+    details = json.loads((folder / "run.json").read_text())
+    goal = details["task"].split(TASK_DIVIDER)[-1].strip()
+    run = {
+        "id": run_id,
+        "started": details["started"],
+        "model": details.get("model"),
+        "title": first_sentence(goal),
+        "task": details["task"],
+        "system_prompt": details.get("system_prompt"),
+        "duration_seconds": None,
+        "steps": [],
+        "images": [],
+    }
+    workspace, first_moment, report, waiting = "", None, None, {}
+    for event in transcript_events(folder / "transcript.jsonl"):
+        moment = parse_moment(event.get("timestamp"))
+        first_moment = first_moment or moment
+        elapsed = round((moment - first_moment).total_seconds()) if moment else None
+        if event.get("subtype") == "init":
+            workspace = event["cwd"]
+        if event.get("type") == "result":
+            run["duration_seconds"] = round(event["duration_ms"] / 1000)
+            report = event.get("result")
+        for block in message_blocks(event):
+            if block["type"] == "text" and block["text"].strip():
+                run["steps"].append({"kind": "note", "at": elapsed, "text": block["text"]})
+            if block["type"] == "tool_use":
+                step = tool_step(block, workspace) | {"at": elapsed}
+                waiting[block["id"]] = step
+                run["steps"].append(step)
+            if block["type"] == "tool_result" and block["tool_use_id"] in waiting:
+                attach_result(waiting.pop(block["tool_use_id"]), block, run)
+    notes = [step for step in run["steps"] if step["kind"] == "note"]
+    if report and notes and notes[-1]["text"] == report:
+        notes[-1]["kind"] = "report"
+    follow_city(run, details["task"])
+    return run
+
+
+def follow_city(run: dict, task: str) -> None:
+    city, steps = {}, []
+    read_city_facts(task, city)
+    for step in run["steps"]:
+        output = step.get("output") or ""
+        read_city_facts(output, city)
+        step["city"] = dict(city)
+        steps.append(step)
+        for name, reward in MILESTONE.findall(output):
+            steps.append({"kind": "milestone", "at": step["at"], "name": name, "reward": reward, "city": dict(city)})
+    run["steps"] = steps
+    run["city"] = city
+
+
+def read_city_facts(text: str, city: dict) -> None:
+    for fact, pattern in CITY_FACTS.items():
+        found = pattern.findall(text)
+        if found:
+            city[fact] = found[-1]
+
+
+def transcript_events(transcript: Path):
+    with transcript.open() as lines:
+        for line in lines:
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(event, dict):
+                yield event
+
+
+def parse_moment(timestamp: str | None) -> datetime | None:
+    return datetime.fromisoformat(timestamp.replace("Z", "+00:00")) if timestamp else None
+
+
+def message_blocks(event: dict) -> list[dict]:
+    message = event.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    return [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
+
+
+def first_sentence(text: str) -> str:
+    return text.split("\n")[0].split(". ")[0].rstrip(".")
+
+
+def tool_step(block: dict, workspace: str) -> dict:
+    given = block["input"]
+    if block["name"] == "Bash":
+        commands = split_commands(given.get("command", ""), workspace)
+        return {"kind": "command", "commands": commands, "category": command_category(commands)}
+    return {
+        "kind": "file",
+        "action": block["name"],
+        "name": given.get("file_path", "").removeprefix(workspace + "/"),
+        "written": given.get("content") or given.get("new_string"),
+    }
+
+
+def command_category(commands: list[str]) -> str:
+    found = []
+    for command in commands:
+        called = GAME_COMMAND.search(command)
+        if called:
+            asks_for_help = "--help" in command or " -h" in command
+            found.append("learn" if asks_for_help else COMMAND_CATEGORIES.get(called.group(1), "other"))
+    built = Counter(name for name in found if name in BUILDING_CATEGORIES)
+    if built:
+        return built.most_common(1)[0][0]
+    return next((name for name in CATEGORY_PRIORITY if name in found), "other")
+
+
+def split_commands(line: str, workspace: str) -> list[str]:
+    commands, current, quote = [], "", None
+    for character in line:
+        if quote:
+            quote = None if character == quote else quote
+        elif character in "\"'":
+            quote = character
+        elif character == ";":
+            commands.append(current.strip())
+            current = ""
+            continue
+        current += character
+    commands.append(current.strip())
+    return [command for command in commands if command and command != f"cd {workspace}"]
+
+
+def attach_result(step: dict, block: dict, run: dict) -> None:
+    content = block.get("content")
+    parts = content if isinstance(content, list) else [{"type": "text", "text": content or ""}]
+    step["output"] = "\n".join(part.get("text", "") for part in parts if part.get("type") == "text")
+    step["failed"] = bool(block.get("is_error"))
+    step["images"] = []
+    for part in parts:
+        if part.get("type") == "image":
+            source = part["source"]
+            run["images"].append((source["media_type"], base64.b64decode(source["data"])))
+            step["images"].append(f"/images/{run['id']}/{len(run['images']) - 1}")
+
+
+@lru_cache(maxsize=256)
+def thumbnail(run_id: str, index: int, modified: int) -> bytes:
+    picture = Image.open(io.BytesIO(parse_run(run_id, modified)["images"][index][1])).convert("RGB")
+    small = io.BytesIO()
+    ImageOps.fit(picture, (THUMBNAIL_PIXELS, THUMBNAIL_PIXELS)).save(small, "JPEG", quality=82)
+    return small.getvalue()
+
+
+def run_summary(run: dict) -> dict:
+    last_image = len(run["images"]) - 1
+    return {
+        "id": run["id"],
+        "started": run["started"],
+        "title": run["title"],
+        "population": run["city"].get("population"),
+        "thumbnail": f"/thumbnails/{run['id']}/{last_image}" if last_image >= 0 else None,
+    }
+
+
+def asset_names() -> set[str]:
+    return {asset.name for asset in ASSETS.iterdir() if asset.suffix in ASSET_TYPES}
+
+
+def run_page(run: dict) -> dict:
+    return {key: value for key, value in run.items() if key != "images"} | {"live": still_running(run)}
+
+
+def still_running(run: dict) -> bool:
+    last_written = (RUNS / run["id"] / "transcript.jsonl").stat().st_mtime
+    return run["duration_seconds"] is None and time.time() - last_written < QUIET_SECONDS
+
+
+class Viewer(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        parts = [part for part in self.path.split("?")[0].split("/") if part]
+        known = run_ids()
+        if not parts:
+            self.reply("text/html; charset=utf-8", PAGE.read_bytes())
+        elif len(parts) == 2 and parts[0] == "assets" and parts[1] in asset_names():
+            self.reply(ASSET_TYPES[Path(parts[1]).suffix], (ASSETS / parts[1]).read_bytes())
+        elif parts == ["api", "runs"]:
+            self.reply_json([run_summary(read_run(run_id)) for run_id in known])
+        elif len(parts) == 3 and parts[:2] == ["api", "runs"] and parts[2] in known:
+            self.reply_json(run_page(read_run(parts[2])))
+        elif len(parts) == 3 and parts[0] in ("images", "thumbnails") and parts[1] in known and parts[2].isdigit():
+            run, index = read_run(parts[1]), int(parts[2])
+            if index >= len(run["images"]):
+                self.send_error(404)
+            elif parts[0] == "images":
+                self.reply(*run["images"][index])
+            else:
+                modified = (RUNS / parts[1] / "transcript.jsonl").stat().st_mtime_ns
+                self.reply("image/jpeg", thumbnail(parts[1], index, modified))
+        else:
+            self.send_error(404)
+
+    def reply_json(self, value) -> None:
+        self.reply("application/json", json.dumps(value).encode())
+
+    def reply(self, content_type: str, body: bytes) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *arguments) -> None:
+        pass
+
+
+if __name__ == "__main__":
+    print(f"Runs viewer: http://localhost:{PORT}")
+    ThreadingHTTPServer(("127.0.0.1", PORT), Viewer).serve_forever()

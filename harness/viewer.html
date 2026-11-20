@@ -1,0 +1,747 @@
+<!doctype html>
+<html lang="en" data-look="day">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>City runs</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@500;700;800&display=swap" rel="stylesheet">
+<style>
+:root {
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --font: Nunito, ui-rounded, system-ui, sans-serif;
+}
+[data-look="day"] {
+  color-scheme: light;
+  --page: #f4f1ea; --side: #ebe7dc; --panel: #ffffff; --edge: #dbd5c6; --ink: #23262b; --muted: #7d7a72;
+  --block: #efebe1; --command: #1d6f6a; --failed: #c8442c; --accent: #e2603a; --accent-ink: #ffffff;
+  --road-fill: #4b4e57; --lane: #efeadf; --hero-sky: linear-gradient(#dce9f0, #f4f1ea 62%); --hero-ink: #23262b;
+  --c-road: #6d727d; --c-zone: #57a94a; --c-building: #e2603a; --c-look: #3f8fdc; --c-time: #8a6fd8;
+  --c-check: #1f9e94; --c-learn: #9a968c; --c-other: #9a968c; --c-note: #23262b; --c-file: #9a968c;
+  --c-report: #57a94a; --c-milestone: #e0a21c; --badge-ink: #ffffff;
+  --m-ground: #c3d3a8; --m-pavement: #d9d7cf; --m-road: #666a72; --m-lane: #ecebe4; --m-shadow: rgba(40, 36, 28, .16); --m-render: none;
+}
+[data-look="night"] {
+  color-scheme: dark;
+  --page: #14171c; --side: #0f1216; --panel: #1c2027; --edge: #2c323c; --ink: #eceae4; --muted: #8a8f99;
+  --block: #171b21; --command: #7fd0c4; --failed: #ff8f7d; --accent: #f07a4a; --accent-ink: #1a0d05;
+  --road-fill: #0b0d11; --lane: #6b7280; --hero-sky: linear-gradient(#0b0e13, #14171c 62%); --hero-ink: #f3f1ea;
+  --c-road: #aab3c2; --c-zone: #62c26a; --c-building: #f07a4a; --c-look: #5aa6ea; --c-time: #a78ee6;
+  --c-check: #45c2b6; --c-learn: #8a8f99; --c-other: #8a8f99; --c-note: #eceae4; --c-file: #8a8f99;
+  --c-report: #62c26a; --c-milestone: #f2c14e; --badge-ink: #14171c;
+  --m-ground: #1c2a23; --m-pavement: #262b33; --m-road: #0d0f13; --m-lane: #4f5562; --m-shadow: rgba(0, 0, 0, .32); --m-render: brightness(.6) saturate(.8);
+}
+
+* { box-sizing: border-box; }
+html { background: var(--page); }
+body { margin: 0; background: var(--page); color: var(--ink); font: 500 15px/1.55 var(--font); display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: 100vh; }
+svg { display: block; }
+canvas.scene { position: absolute; inset: 0; width: 100%; height: 100%; }
+::selection { background: var(--accent); color: var(--accent-ink); }
+::-webkit-scrollbar { width: 14px; }
+nav::-webkit-scrollbar { width: 10px; }
+::-webkit-scrollbar-track { background: repeating-linear-gradient(var(--lane) 0 9px, transparent 9px 22px) center / 2px 100% no-repeat, var(--road-fill); }
+::-webkit-scrollbar-thumb { background: var(--accent); background-clip: padding-box; border: 3px solid transparent; border-radius: 7px; min-height: 44px; }
+.panel { background: var(--panel); border: 1px solid color-mix(in srgb, var(--edge) 55%, transparent); border-bottom: 3px solid var(--edge); border-radius: 14px; }
+.label { font-size: 12.5px; color: var(--muted); }
+
+nav { background: var(--side); height: 100vh; position: sticky; top: 0; overflow-y: auto; display: flex; flex-direction: column; }
+.brand { position: relative; flex: none; height: 144px; padding: 12px 16px; font-weight: 800; font-size: 19px; color: var(--hero-ink); background: var(--hero-sky); }
+.brand span, .hero .words { position: relative; z-index: 1; }
+.slots { padding: 12px 10px; display: grid; gap: 8px; flex: 1; align-content: start; }
+.slot { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 11px; align-items: center; padding: 7px; color: inherit; text-decoration: none; transition: transform .12s; }
+.slot:hover { transform: translateY(-1px); }
+.slot:active { transform: translateY(2px); }
+.slot.open { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.slot img, .slot .empty { width: 52px; height: 52px; border-radius: 9px; object-fit: cover; }
+.slot .empty { background: repeating-conic-gradient(var(--edge) 0 25%, var(--block) 0 50%) 0 0 / 13px 13px; }
+.slot .title { font-weight: 800; font-size: 13.5px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.looks { position: sticky; bottom: 0; background: var(--side); padding: 10px; display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+.looks button { padding: 5px 0; text-align: center; border-radius: 999px; }
+.looks button.on { background: var(--panel); color: var(--ink); box-shadow: 0 0 0 1px var(--edge); }
+
+.hero { position: relative; height: 314px; background: var(--hero-sky); color: var(--hero-ink); overflow: hidden; }
+.hero canvas.scene { -webkit-mask-image: linear-gradient(#000 55%, transparent 96%); mask-image: linear-gradient(#000 55%, transparent 96%); }
+.hero .words { max-width: 980px; margin: 0 auto; padding: 30px 44px 0; }
+h1 { font-weight: 800; font-size: 28px; line-height: 1.2; margin: 0 0 14px; max-width: 560px; }
+.facts { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
+.facts div { padding: 4px 12px; border-radius: 999px; background: color-mix(in srgb, var(--panel) 86%, transparent); color: var(--ink); }
+.facts dt { display: none; }
+.facts dd { margin: 0; font-weight: 800; font-size: 13px; display: flex; align-items: center; gap: 6px; }
+.facts img { width: 15px; height: 15px; image-rendering: auto; }
+
+.column { position: relative; max-width: 980px; margin: 0 auto; padding: 1px 44px 140px; }
+.column::before { content: ""; position: absolute; top: 0; bottom: 156px; left: 103px; width: 14px; border-radius: 0 0 7px 7px; background: repeating-linear-gradient(var(--lane) 0 9px, transparent 9px 22px) center / 2px 100% no-repeat, var(--road-fill); }
+.prompt { position: relative; margin: 0 0 30px 96px; }
+.prompt[hidden] { display: none; }
+.hud { position: sticky; top: 12px; z-index: 5; display: flex; align-items: center; gap: 8px; padding: 8px; margin: 26px 0 30px; }
+.hud > button { margin-left: auto; padding: 5px 10px; }
+.gauge { display: flex; align-items: center; white-space: nowrap; gap: 7px; padding: 5px 12px 5px 6px; border-radius: 999px; background: var(--block); font-weight: 800; font-variant-numeric: tabular-nums; }
+.gauge .dot { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--cat); color: var(--badge-ink); }
+.gauge svg { width: 14px; height: 14px; }
+.switch { position: relative; display: grid; grid-template-columns: 1fr 1fr; background: var(--block); border-radius: 999px; padding: 3px; }
+.switch::before { content: ""; position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc(50% - 3px); border-radius: 999px; background: var(--panel); border-bottom: 2px solid var(--edge); transition: transform .22s cubic-bezier(.3, 1.4, .5, 1); }
+body[data-mode="everything"] .switch::before { transform: translateX(100%); }
+.switch button { position: relative; padding: 5px 14px; text-align: center; }
+body[data-mode="story"] .switch [data-mode="story"], body[data-mode="everything"] .switch [data-mode="everything"] { color: var(--ink); }
+
+.timeline { position: relative; }
+.car { position: sticky; top: 45vh; height: 0; margin-left: 59px; width: 14px; z-index: 1; pointer-events: none; }
+.car svg { position: absolute; top: -13px; left: 1px; width: 12px; height: 24px; filter: drop-shadow(0 1px 1px #0006); }
+.car .shell { fill: var(--accent); }
+.car .glass { fill: #10182a; opacity: .85; }
+.step { position: relative; z-index: 2; display: grid; grid-template-columns: 44px 44px minmax(0, 1fr); margin-bottom: 20px; }
+body[data-mode="story"] .step.detail { display: none; }
+.time { font-variant-numeric: tabular-nums; text-align: right; padding-top: 6px; }
+.badge { justify-self: center; width: 30px; height: 30px; border-radius: 50%; border: 3px solid var(--panel); display: grid; place-items: center; background: var(--cat); color: var(--badge-ink); }
+.badge svg { width: 15px; height: 15px; }
+.body { padding-left: 8px; }
+pre { margin: 0; font: 12.5px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.commands { color: var(--command); padding-top: 5px; }
+.commands div { padding-left: 2ch; text-indent: -2ch; }
+.output { background: var(--block); border-radius: 10px; padding: 10px 14px; margin-top: 6px; border-left: 3px solid transparent; }
+.output.failed { border-left-color: var(--failed); }
+.output.clipped { max-height: 11.2em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent); }
+button { background: none; border: 0; padding: 4px 0; cursor: pointer; font: 700 12.5px var(--font); color: var(--muted); text-align: left; }
+button:hover { color: var(--ink); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.note { position: relative; padding: 9px 15px; font-size: 16px; width: fit-content; }
+.note::before { content: ""; position: absolute; left: -6px; top: 11px; width: 10px; height: 10px; background: var(--panel); border-left: 1px solid color-mix(in srgb, var(--edge) 55%, transparent); border-bottom: 1px solid color-mix(in srgb, var(--edge) 55%, transparent); transform: rotate(45deg); }
+.picture { padding: 6px; cursor: zoom-in; max-width: 560px; }
+.picture img { display: block; width: 100%; border-radius: 9px; }
+.picture .label { padding: 6px 8px 2px; }
+.milestone { display: flex; gap: 14px; align-items: baseline; width: fit-content; padding: 7px 18px; border-radius: 999px; font-weight: 800; color: var(--accent-ink); background: var(--accent); border-bottom: 3px solid color-mix(in srgb, var(--accent) 70%, #000); }
+.milestone span { opacity: .75; }
+.report { padding: 6px 22px 14px; }
+.report h3 { font-size: 15.5px; font-weight: 800; margin: 18px 0 6px; }
+.report p, .report ul { margin: 0 0 10px; }
+.report ul { padding-left: 20px; }
+code { font: 0.87em var(--mono); background: var(--block); padding: 1px 5px; border-radius: 4px; }
+
+.cast { padding-top: 36px; }
+.cast canvas { display: block; width: 100%; }
+.cast .cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: 12px 0 34px; }
+.cast .cards .panel { padding: 8px 14px 14px; }
+.cast .cards strong { display: block; font-weight: 800; font-size: 16px; margin-top: 6px; }
+.cast .cards img { display: block; width: 100%; }
+.cast .row { display: grid; grid-template-columns: repeat(12, 1fr); margin: 12px 0 34px; padding: 6px; }
+.cast::before { display: none; }
+.lightbox { position: fixed; inset: 0; z-index: 20; background: #06101aee; display: grid; place-items: center; overflow: hidden; animation: appear .15s; }
+.lightbox img { max-width: 92vw; max-height: 88vh; border-radius: 8px; cursor: grab; touch-action: none; user-select: none; }
+.lightbox .label { position: absolute; bottom: 14px; color: #9fb4c4; }
+@keyframes appear { from { opacity: 0; } }
+</style>
+</head>
+<body data-mode="story">
+<nav>
+  <div class="brand"><canvas class="scene" id="brand"></canvas><span>City runs</span></div>
+  <div class="slots" id="runs"></div>
+  <div class="looks" id="looks"></div>
+</nav>
+<main id="run"></main>
+<script>
+const CLIP_LINES = 7
+const LOOKS = ["day", "night"]
+const STREET_EVERY = 3, FRAME_MS = 32, FOLLOW_MS = 2000, NEAR_END = 240
+const PLANNERS = {
+  "gpt-6-astra": { title: "GPT-6 Astra", role: "Chief Metropolitan Zoning & Transit Commissioner", landmark: "Astra Meridian Supertall & Transit Hub", rise: 0.88 },
+  "gpt-terra": { title: "GPT Terra", role: "Director of Heavy Civil & Hydro Infrastructure", landmark: "Terra Municipal Hydro-Pumping & Civil Hub", rise: 0.62 },
+  "gpt-soul": { title: "GPT Soul", role: "Director of Parks, Greenways & Civic Wellness", landmark: "Soul Central Botanical Conservatory & Park", rise: 0.64 },
+  "gpt-luna": { title: "GPT Luna", role: "Night-Shift Smart-Grid & Waterfront Planner", landmark: "Luna Smart-Grid Tower & Canal Pier", rise: 0.88 },
+  "claude-opus": { title: "Claude Opus", role: "Chief Metropolitan Architect & University Dean", landmark: "Opus Metropolitan University & Central Library", rise: 0.66 },
+  "claude-fable": { title: "Claude Fable", role: "Cultural Arts & Pedestrian Promenade Designer", landmark: "Fable Acoustic Amphitheater & Arts Plaza", rise: 0.66 },
+  "claude-sonnet": { title: "Claude Sonnet", role: "Sustainable Housing & Mixed-Use Architect", landmark: "Sonnet Eco-Terrace Mixed-Use Complex", rise: 0.84 },
+  "claude-haiku": { title: "Claude Haiku", role: "Light-Rail & Micro-Mobility Transit Designer", landmark: "Haiku Light-Rail Station & Zen Pocket Park", rise: 0.64 },
+  "gemini-hydrogen": { title: "Gemini Hydrogen", role: "Renewable Wind & Green-Hydrogen Grid Engineer", landmark: "Hydrogen Wind Turbine & Green-H2 Substation", rise: 0.88 },
+  "gemini-carbon": { title: "Gemini Carbon", role: "High-Tech Science Park & Materials Architect", landmark: "Carbon High-Tech Geodesic R&D Campus", rise: 0.64 },
+  "gemini-argon": { title: "Gemini Argon", role: "Metropolitan Fusion Power & Telemetry Director", landmark: "Argon Municipal Fusion Plant & Telemetry Dish", rise: 0.59 },
+  "grok-4-7": { title: "Grok 4.7", role: "Commercial Spaceport & Hyper-Tunnel Chief", landmark: "Grok Commercial Spaceport & Booster Pad", rise: 0.81 },
+}
+const STRIP_FRAMES = 6, STRIP_FEET = 220 / 256, STRIP_SECONDS = { walk: 1.1, build: 1.5 }
+const LANDMARK_SCALE = 2.1, LANDMARK_FOOT = 471 / 512, PEOPLE_PER_LANDMARK = 100
+const PLANNER_TALL = 42, STRIDE = 0.5, TILE_RUN = Math.hypot(0.5, 0.25), KERB = 0.17, SIDEWALK = 0.92
+const PICTURES = {}
+
+const ICONS = {
+  road: '<path d="M8 3 5 21M16 3l3 18M12 4v3M12 10.5v3M12 17v3"/>',
+  zone: '<rect x="4" y="4" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1"/>',
+  building: '<path d="M5 21V7l7-4v18M12 9h7v12M3 21h18M8.5 9v.01M8.5 13v.01M8.5 17v.01M15.5 13v.01M15.5 17v.01"/>',
+  look: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
+  time: '<path d="m4 6 8 6-8 6V6Zm9 0 8 6-8 6V6Z"/>',
+  check: '<circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/>',
+  learn: '<path d="M9.5 9.5a2.5 2.5 0 1 1 3.6 2.2c-.7.4-1.1 1-1.1 1.8M12 17v.01"/>',
+  other: '<path d="M5 8l4 4-4 4M12 17h7"/>',
+  note: '<path d="M4 5h16v11H10l-5 4v-4H4V5Z"/>',
+  file: '<path d="M6 3h8l4 4v14H6V3Zm8 0v4h4"/>',
+  milestone: '<path fill="currentColor" d="m12 3 2.7 5.6 6.1.8-4.5 4.3 1.1 6.1L12 17l-5.4 2.8 1.1-6.1L3.2 9.4l6.1-.8L12 3Z"/>',
+  report: '<path d="M6 21V4h12l-2.5 4 2.5 4H6"/>',
+  population: '<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 5a3 3 0 0 1 0 6M18 14c1.8.8 3 2.7 3 5"/>',
+  money: '<circle cx="12" cy="12" r="8"/><path d="M14.5 9.5a3 3 0 1 0 0 5M12 6.5v11"/>',
+  date: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/>',
+}
+const BADGE_NAMES = { road: "Roads, pipes and power lines", zone: "Zoning", building: "Buildings", look: "Looking", time: "Time passing", check: "Checking the city", learn: "Reading the manual", other: "Other", note: "Agent's note", file: "File", milestone: "Milestone", report: "Final report" }
+const GAUGES = [["population", "zone"], ["money", "milestone"], ["date", "look"]]
+
+function make(tag, className, text) {
+  const node = document.createElement(tag)
+  if (className) node.className = className
+  if (text !== undefined) node.textContent = text
+  return node
+}
+
+function drawing(markup) {
+  const holder = make("span")
+  holder.innerHTML = markup
+  return holder.firstChild
+}
+
+function icon(name) {
+  return drawing(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`)
+}
+
+function modelMark() {
+  const mark = make("img")
+  mark.src = "/assets/claude.svg"
+  mark.alt = "Claude"
+  return mark
+}
+
+function plannerFor(model) {
+  return Object.keys(PLANNERS).find((name) => (model || "").startsWith(name)) || ""
+}
+
+function modelName(model) {
+  const [family, ...version] = model.replace(/^claude-/, "").split("-")
+  return family[0].toUpperCase() + family.slice(1) + " " + version.join(".")
+}
+
+function paint(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+}
+
+function wrapped(value, size) {
+  return ((value % size) + size) % size
+}
+
+function chance(seed, i, j, salt) {
+  let state = Math.imul(i * 374761393 + j * 668265263 + salt * 1274126177 + seed, 1103515245)
+  state = Math.imul(state ^ (state >>> 13), 1274126177)
+  return ((state ^ (state >>> 16)) >>> 0) / 4294967296
+}
+
+function shape(context, points, colour) {
+  context.beginPath()
+  context.moveTo(points[0][0], points[0][1])
+  for (const [x, y] of points.slice(1)) context.lineTo(x, y)
+  context.closePath()
+  context.fillStyle = colour
+  context.fill()
+}
+
+function asset(file) {
+  return PICTURES[file] ??= Object.assign(new Image(), { src: `/assets/${file}` })
+}
+
+function drawSprite(context, name, action, x, y, tall, turns, facing, shadow) {
+  const sheet = asset(`${name}_${action}.png`)
+  if (!sheet.complete || !sheet.naturalWidth) return
+  const cell = sheet.naturalWidth / STRIP_FRAMES
+  const step = Math.floor(wrapped(turns, 1) * STRIP_FRAMES)
+  context.beginPath()
+  context.ellipse(x, y, tall * 0.13, tall * 0.03, 0, 0, Math.PI * 2)
+  context.fillStyle = shadow
+  context.fill()
+  context.save()
+  context.translate(x, y)
+  context.scale(facing, 1)
+  context.imageSmoothingQuality = "high"
+  context.drawImage(sheet, step * cell, 0, cell, sheet.naturalHeight, -tall / 2, -tall * STRIP_FEET, tall, tall)
+  context.restore()
+}
+
+function castCanvas(name, action, tall, high) {
+  const sheet = make("canvas"), sharp = devicePixelRatio || 1
+  sheet.style.height = high + "px"
+  const tick = (now) => {
+    if (!sheet.isConnected) return
+    requestAnimationFrame(tick)
+    const across = sheet.clientWidth
+    if (sheet.width !== across * sharp) {
+      sheet.width = across * sharp
+      sheet.height = high * sharp
+    }
+    const context = sheet.getContext("2d")
+    context.setTransform(sharp, 0, 0, sharp, 0, 0)
+    context.clearRect(0, 0, across, high)
+    drawSprite(context, name, action, across / 2, high - tall * 0.08, tall, now / 1000 / STRIP_SECONDS[action], 1, paint("--m-shadow"))
+  }
+  requestAnimationFrame(tick)
+  return sheet
+}
+
+function castSection(column, heading, layout, fill) {
+  column.append(make("div", "label", heading))
+  const section = column.appendChild(make("div", layout))
+  for (const [name, planner] of Object.entries(PLANNERS)) fill(section, name, planner)
+}
+
+function showCast() {
+  const main = document.getElementById("run")
+  main.replaceChildren()
+  const column = main.appendChild(make("div", "column cast"))
+  column.append(make("h1", "", "Planners"))
+  castSection(column, "Walking", "cards", (cards, name, planner) => {
+    cards.appendChild(make("div", "panel")).append(castCanvas(name, "walk", 260, 200), make("strong", "", planner.title), make("div", "label", planner.role))
+  })
+  castSection(column, "Building", "cards", (cards, name, planner) => {
+    cards.appendChild(make("div", "panel")).append(castCanvas(name, "build", 260, 200), make("strong", "", planner.title))
+  })
+  castSection(column, "Landmarks", "cards", (cards, name, planner) => {
+    const picture = Object.assign(make("img"), { src: asset(`${name}_landmark.png`).src, alt: planner.landmark })
+    cards.appendChild(make("div", "panel")).append(picture, make("strong", "", planner.title), make("div", "label", planner.landmark))
+  })
+  castSection(column, "At city size", "panel row", (row, name) => row.append(castCanvas(name, "walk", 72, 64)))
+  for (const link of document.querySelectorAll("nav a")) link.classList.remove("open")
+}
+
+function liveCity(canvas, seedText, landmarkTotal, lead) {
+  const context = canvas.getContext("2d"), still = document.createElement("canvas").getContext("2d")
+  const seed = [...seedText].reduce((sum, character) => Math.imul(sum ^ character.charCodeAt(0), 16777619), 2166136261)
+  let width = 0, height = 0, wide = 64, horizon = 0, landmarks = [], walkers = [], tones = {}, last = 0
+
+  const spot = (i, j) => [(i - j) * wide / 2, horizon + (i + j) * wide / 4]
+  const presence = (y) => Math.max(0, Math.min(1, (y - horizon - wide * 0.3) / (wide * 0.7)))
+  const onScreen = ([x, y]) => x > -wide && x < width + wide && y > horizon && y < height + wide
+
+  const drawLandmark = (target, landmark) => {
+    const picture = asset(`${landmark.name}_landmark.png`)
+    if (!picture.complete) return picture.addEventListener("load", plan, { once: true })
+    if (!picture.naturalWidth) return
+    const [x, y] = landmark.front, across = wide * LANDMARK_SCALE
+    target.globalAlpha = presence(y)
+    target.filter = tones.render
+    target.imageSmoothingQuality = "high"
+    target.drawImage(picture, x - across / 2, y - across * LANDMARK_FOOT, across, across)
+    target.filter = "none"
+    target.globalAlpha = 1
+  }
+
+  const plan = () => {
+    width = canvas.clientWidth
+    height = canvas.clientHeight
+    if (!width || !height) return
+    const sharp = devicePixelRatio || 1, large = height > 200
+    canvas.width = still.canvas.width = width * sharp
+    canvas.height = still.canvas.height = height * sharp
+    wide = large ? 64 : 44
+    horizon = Math.round(height * (large ? 0.45 : 0.3))
+    tones = { ground: paint("--m-ground"), pavement: paint("--m-pavement"), road: paint("--m-road"), lane: paint("--m-lane"), shadow: paint("--m-shadow"), render: paint("--m-render") }
+    still.setTransform(sharp, 0, 0, sharp, 0, 0)
+    still.clearRect(0, 0, width, height)
+    const rows = Math.ceil((height - horizon) / (wide / 4)) + 10, reach = Math.ceil(width / (wide / 2)) + 2
+    const blocks = new Map(), streets = new Map()
+    for (let depth = -1; depth < rows; depth++) {
+      for (let across = -2; across <= reach; across++) {
+        if ((across + depth) & 1) continue
+        const i = (across + depth) / 2, j = (depth - across) / 2
+        const alongI = wrapped(j, STREET_EVERY) === 0, alongJ = wrapped(i, STREET_EVERY) === 0
+        const ground = alongI || alongJ ? tones.pavement : tones.ground
+        still.strokeStyle = ground
+        shape(still, [spot(i, j), spot(i + 1, j), spot(i + 1, j + 1), spot(i, j + 1)], ground)
+        still.stroke()
+        if (alongI) shape(still, [spot(i, j + KERB), spot(i + 1, j + KERB), spot(i + 1, j + 1 - KERB), spot(i, j + 1 - KERB)], tones.road)
+        if (alongJ) shape(still, [spot(i + KERB, j), spot(i + 1 - KERB, j), spot(i + 1 - KERB, j + 1), spot(i + KERB, j + 1)], tones.road)
+        if (alongI !== alongJ) {
+          still.strokeStyle = tones.lane
+          still.lineWidth = 1.5
+          still.beginPath()
+          still.moveTo(...spot(i + (alongI ? 0.3 : 0.5), j + (alongI ? 0.5 : 0.3)))
+          still.lineTo(...spot(i + (alongI ? 0.7 : 0.5), j + (alongI ? 0.5 : 0.7)))
+          still.stroke()
+          still.lineWidth = 1
+          if (!onScreen(spot(i + 0.5, j + 0.5))) continue
+          const name = alongI ? `i${j}` : `j${i}`, along = alongI ? i : j, street = streets.get(name)
+          streets.set(name, { alongI, fixed: alongI ? j : i, low: Math.min(street?.low ?? along, along), high: Math.max(street?.high ?? along, along + 1) })
+        }
+        const blockI = Math.floor(i / STREET_EVERY), blockJ = Math.floor(j / STREET_EVERY)
+        blocks.set(`${blockI},${blockJ}`, { cornerI: blockI * STREET_EVERY + 1, cornerJ: blockJ * STREET_EVERY + 1, front: spot((blockI + 1) * STREET_EVERY, (blockJ + 1) * STREET_EVERY), order: chance(seed, blockI, blockJ, 20) })
+      }
+    }
+    const footprint = wide * LANDMARK_SCALE
+    const free = [...blocks.values()]
+      .filter(({ front: [x, y] }) => x > footprint * 0.5 && x < width - footprint * 0.5 && y < height + wide * 0.25)
+      .sort((first, second) => first.order - second.order)
+    const queue = Object.keys(PLANNERS).map((name, index) => [name, name === lead ? -1 : chance(seed, index, 0, 21)]).sort((first, second) => first[1] - second[1])
+    landmarks = []
+    for (const [name] of queue.slice(0, landmarkTotal)) {
+      const room = free.findIndex(({ front }) => front[1] - footprint * PLANNERS[name].rise >= horizon - wide * 0.4)
+      if (room >= 0) landmarks.push({ name, ...free.splice(room, 1)[0] })
+    }
+    landmarks.sort((first, second) => first.cornerI + first.cornerJ - second.cornerI - second.cornerJ)
+    const mist = still.createLinearGradient(0, horizon - wide * 0.3, 0, horizon + wide)
+    mist.addColorStop(0, "rgba(0, 0, 0, 1)")
+    mist.addColorStop(1, "rgba(0, 0, 0, 0)")
+    still.globalCompositeOperation = "destination-out"
+    still.fillStyle = mist
+    still.fillRect(0, 0, width, horizon + wide)
+    still.globalCompositeOperation = "source-over"
+    for (const landmark of landmarks) drawLandmark(still, landmark)
+    const walkable = [...streets.values()].filter((street) => street.high - street.low >= 3).sort((first, second) => chance(seed, first.fixed, first.alongI, 22) - chance(seed, second.fixed, second.alongI, 22))
+    walkers = walkable.length ? Object.keys(PLANNERS).map((name, index) => ({ name, street: walkable[index % walkable.length], start: chance(seed, index, 1, 9), pace: 0.34 + chance(seed, index, 0, 9) * 0.12 })) : []
+  }
+
+  const frame = (now) => {
+    if (!canvas.isConnected) return window.removeEventListener("resize", plan)
+    requestAnimationFrame(frame)
+    const edges = canvas.getBoundingClientRect()
+    if (now - last < FRAME_MS || document.hidden || !canvas.clientWidth || edges.bottom < 0 || edges.top > innerHeight) return
+    last = now
+    if (canvas.clientWidth !== width) plan()
+    const sharp = devicePixelRatio || 1, seconds = now / 1000, tall = PLANNER_TALL * wide / 64, across = wide * LANDMARK_SCALE
+    context.setTransform(1, 0, 0, 1, 0, 0)
+    context.clearRect(0, 0, canvas.width, canvas.height)
+    context.drawImage(still.canvas, 0, 0)
+    context.setTransform(sharp, 0, 0, sharp, 0, 0)
+    const placed = walkers.map((walker) => {
+      const { street } = walker, length = street.high - street.low
+      const walked = wrapped(walker.start * length + walker.pace * seconds, length), along = street.low + walked
+      return { walker, walked, length, i: street.alongI ? along : street.fixed + SIDEWALK, j: street.alongI ? street.fixed + SIDEWALK : along }
+    }).sort((first, second) => first.i + first.j - second.i - second.j)
+    for (const { walker, walked, length, i, j } of placed) {
+      const [x, y] = spot(i, j)
+      context.globalAlpha = presence(y) * Math.min(1, walked / 0.6, (length - walked) / 0.6)
+      context.filter = tones.render
+      drawSprite(context, walker.name, "walk", x, y, tall, walked * wide * TILE_RUN / (tall * STRIDE), walker.street.alongI ? 1 : -1, tones.shadow)
+      context.filter = "none"
+      context.globalAlpha = 1
+      for (const landmark of landmarks) {
+        const [frontX, frontY] = landmark.front
+        if (i >= landmark.cornerI + STREET_EVERY - 1 || j >= landmark.cornerJ + STREET_EVERY - 1 || Math.abs(x - frontX) > across / 2 + tall / 2 || y > frontY) continue
+        context.save()
+        context.beginPath()
+        context.rect(x - tall / 2, y - tall * STRIP_FEET, tall, tall)
+        context.clip()
+        drawLandmark(context, landmark)
+        context.restore()
+      }
+    }
+  }
+
+  window.addEventListener("resize", plan)
+  plan()
+  requestAnimationFrame(frame)
+}
+
+function clock(seconds) {
+  if (seconds === null) return ""
+  return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0")
+}
+
+function length(seconds) {
+  const minutes = Math.floor(seconds / 60)
+  return minutes ? `${minutes} min ${seconds % 60} s` : `${seconds} s`
+}
+
+function day(started, withYear) {
+  const options = { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }
+  if (withYear) options.year = "numeric"
+  return new Date(started).toLocaleString("en-GB", options)
+}
+
+function textBlock(text, failed, clip = true) {
+  const holder = make("div")
+  const block = make("pre", "output" + (clip ? " clipped" : "") + (failed ? " failed" : ""), text.replace(/\s+$/, ""))
+  holder.append(block)
+  if (!clip) return holder
+  const lines = block.textContent.split("\n").length
+  const closed = lines > CLIP_LINES ? `Show all ${lines} lines` : "Show all"
+  const toggle = make("button", "", closed)
+  toggle.onclick = () => {
+    toggle.textContent = block.classList.toggle("clipped") ? closed : "Collapse"
+  }
+  holder.append(toggle)
+  return holder
+}
+
+function unclipShortBlocks() {
+  for (const block of document.querySelectorAll(".output.clipped:not([data-measured])")) {
+    if (block.offsetParent === null) continue
+    block.dataset.measured = "yes"
+    if (block.scrollHeight <= block.clientHeight + 4) {
+      block.classList.remove("clipped")
+      block.nextElementSibling.remove()
+    }
+  }
+}
+
+function inline(parent, text) {
+  for (const piece of text.split(/(\*\*[^*]+\*\*|`[^`]+`)/)) {
+    if (piece.startsWith("**")) parent.append(make("strong", "", piece.slice(2, -2)))
+    else if (piece.startsWith("`")) parent.append(make("code", "", piece.slice(1, -1)))
+    else parent.append(piece)
+  }
+}
+
+function prose(text) {
+  const holder = make("div", "report panel")
+  let list = null
+  for (const line of text.split("\n")) {
+    const heading = line.match(/^#+\s+(.*)/)
+    const item = line.match(/^\s*(?:[-*]|\d+\.)\s+(.*)/)
+    if (!item) list = null
+    if (heading) inline(holder.appendChild(make("h3")), heading[1])
+    else if (item) {
+      list = list || holder.appendChild(make("ul"))
+      inline(list.appendChild(make("li")), item[1])
+    } else if (line.trim()) inline(holder.appendChild(make("p")), line)
+  }
+  return holder
+}
+
+function openPicture(source) {
+  const overlay = document.body.appendChild(make("div", "lightbox"))
+  const picture = overlay.appendChild(make("img"))
+  overlay.append(make("div", "label", "Scroll to zoom  ·  drag to move  ·  Esc to close"))
+  picture.src = source
+  picture.draggable = false
+  let scale = 1, x = 0, y = 0, grip = null
+  const place = () => { picture.style.transform = `translate(${x}px, ${y}px) scale(${scale})` }
+  const close = () => { overlay.remove(); window.removeEventListener("keydown", onKey) }
+  const onKey = (event) => { if (event.key === "Escape") close() }
+  window.addEventListener("keydown", onKey)
+  overlay.onclick = (event) => { if (event.target !== picture) close() }
+  overlay.addEventListener("wheel", (event) => {
+    event.preventDefault()
+    const next = Math.min(10, Math.max(1, scale * Math.exp(-event.deltaY * 0.003)))
+    const fromCentreX = event.clientX - innerWidth / 2, fromCentreY = event.clientY - innerHeight / 2
+    x = next === 1 ? 0 : fromCentreX - (fromCentreX - x) * next / scale
+    y = next === 1 ? 0 : fromCentreY - (fromCentreY - y) * next / scale
+    scale = next
+    place()
+  }, { passive: false })
+  picture.onpointerdown = (event) => { grip = { x: event.clientX - x, y: event.clientY - y }; picture.setPointerCapture(event.pointerId) }
+  picture.onpointermove = (event) => { if (grip) { x = event.clientX - grip.x; y = event.clientY - grip.y; place() } }
+  picture.onpointerup = () => { grip = null }
+}
+
+function stepBody(step) {
+  const body = make("div", "body")
+  if (step.kind === "note") body.append(make("div", "note panel", step.text))
+  if (step.kind === "report") body.append(prose(step.text))
+  if (step.kind === "milestone") {
+    const banner = body.appendChild(make("div", "milestone", step.name))
+    banner.append(make("span", "", `+${step.reward}`))
+  }
+  if (step.kind === "command") {
+    const commands = make("pre", "commands")
+    for (const command of step.commands) commands.append(make("div", "", command))
+    body.append(commands)
+    if (step.output && step.output.trim()) body.append(textBlock(step.output, step.failed))
+  }
+  if (step.kind === "file") {
+    const pictures = step.images || []
+    for (const source of pictures) {
+      const frame = body.appendChild(make("div", "picture panel"))
+      frame.appendChild(make("img")).src = source
+      frame.append(make("div", "label", step.name))
+      frame.onclick = () => openPicture(source)
+    }
+    if (!pictures.length) body.append(make("div", "label", `${step.action} ${step.name}`))
+    const text = step.written || (pictures.length ? "" : step.output)
+    if (text && text.trim()) body.append(textBlock(text, step.failed))
+  }
+  return body
+}
+
+function badgeName(step) {
+  if (step.kind === "command") return step.category
+  if (step.kind === "file") return (step.images || []).length ? "look" : "file"
+  return step.kind
+}
+
+function inStory(step) {
+  return step.kind !== "command" && !(step.kind === "file" && !(step.images || []).length)
+}
+
+function took(run) {
+  if (run.live) return "Still running"
+  return run.duration_seconds === null ? "no result recorded" : length(run.duration_seconds)
+}
+
+function landmarkCount(run) {
+  const people = Number(String(run.city.population || "0").replace(/,/g, ""))
+  return people > 0 ? 1 + Math.floor(people / PEOPLE_PER_LANDMARK) : 0
+}
+
+function showCity(run) {
+  const scene = make("canvas", "scene")
+  document.querySelector(".hero canvas.scene").replaceWith(scene)
+  liveCity(scene, run.id, landmarkCount(run), plannerFor(run.model))
+}
+
+function hero(run) {
+  const banner = make("header", "hero")
+  banner.append(make("canvas", "scene"))
+  const words = banner.appendChild(make("div", "words"))
+  words.append(make("h1", "", run.title))
+  const facts = words.appendChild(make("dl", "facts"))
+  const fact = (name, ...value) => {
+    const entry = facts.appendChild(make("div"))
+    entry.append(make("dt", "", name))
+    entry.appendChild(make("dd")).append(...value)
+  }
+  fact("Started", day(run.started, true))
+  if (run.model) fact("Model", modelMark(), modelName(run.model))
+  fact("Took", took(run))
+  facts.lastChild.lastChild.id = "took"
+  return banner
+}
+
+function headUpDisplay(prompt) {
+  const bar = make("div", "hud panel")
+  for (const [name, colour] of GAUGES) {
+    const gauge = bar.appendChild(make("div", "gauge"))
+    gauge.title = name[0].toUpperCase() + name.slice(1) + " at the car's position in the run"
+    const dot = gauge.appendChild(make("span", "dot"))
+    dot.style.setProperty("--cat", `var(--c-${colour})`)
+    dot.append(icon(name))
+    gauge.appendChild(make("span", "", "–")).dataset.gauge = name
+  }
+  const reveal = bar.appendChild(make("button", "", "Prompt"))
+  reveal.onclick = () => { prompt.hidden = !prompt.hidden }
+  const mode = bar.appendChild(make("div", "switch"))
+  for (const [name, label] of [["story", "Story"], ["everything", "Everything"]]) {
+    const choice = mode.appendChild(make("button", "", label))
+    choice.dataset.mode = name
+    choice.onclick = () => setMode(name)
+  }
+  return bar
+}
+
+function remember(key, value) {
+  try { localStorage.setItem(key, value) } catch {}
+}
+
+function recall(key, fallback) {
+  try { return localStorage.getItem(key) || fallback } catch { return fallback }
+}
+
+function setMode(name) {
+  document.body.dataset.mode = name
+  remember("mode", name)
+  unclipShortBlocks()
+  showCityAtScroll()
+}
+
+function setLook(name) {
+  document.documentElement.dataset.look = name
+  remember("look", name)
+  for (const choice of document.querySelectorAll("#looks button")) choice.classList.toggle("on", choice.dataset.look === name)
+  window.dispatchEvent(new Event("resize"))
+}
+
+function showCityAtScroll() {
+  let current = null
+  for (const row of document.querySelectorAll(".step")) {
+    if (row.offsetParent === null) continue
+    if (current && row.getBoundingClientRect().top > innerHeight * 0.45) break
+    current = row
+  }
+  if (!current) return
+  for (const gauge of document.querySelectorAll("[data-gauge]")) gauge.textContent = current.city[gauge.dataset.gauge] ?? "–"
+}
+
+function stepRow(step) {
+  const row = make("div", "step" + (inStory(step) ? "" : " detail"))
+  row.city = step.city
+  row.shown = JSON.stringify(step)
+  const name = badgeName(step)
+  const badge = make("div", "badge")
+  badge.style.setProperty("--cat", `var(--c-${name})`)
+  badge.title = BADGE_NAMES[name]
+  badge.append(icon(name))
+  row.append(make("div", "time label", clock(step.at)), badge, stepBody(step))
+  return row
+}
+
+function showSteps(timeline, steps) {
+  const rows = [...timeline.querySelectorAll(".step")]
+  const kept = steps.findIndex((step, index) => rows[index]?.shown !== JSON.stringify(step))
+  if (kept < 0 && rows.length === steps.length) return
+  const from = kept < 0 ? steps.length : kept
+  for (const row of rows.slice(from)) row.remove()
+  timeline.append(...steps.slice(from).map(stepRow))
+  unclipShortBlocks()
+  showCityAtScroll()
+}
+
+function stayAtEnd(timeline) {
+  const toEnd = () => window.scrollTo(0, document.documentElement.scrollHeight)
+  toEnd()
+  for (const picture of timeline.querySelectorAll("img")) if (!picture.complete) picture.addEventListener("load", toEnd, { once: true })
+}
+
+function follow(shown, timeline) {
+  setTimeout(async () => {
+    if (!timeline.isConnected) return
+    const run = await (await fetch(`/api/runs/${shown.id}`)).json()
+    if (!timeline.isConnected) return
+    const atEnd = innerHeight + scrollY >= document.documentElement.scrollHeight - NEAR_END
+    showSteps(timeline, run.steps)
+    document.getElementById("took").textContent = took(run)
+    if (landmarkCount(run) !== landmarkCount(shown)) showCity(run)
+    if (atEnd) stayAtEnd(timeline)
+    if (run.live) follow(run, timeline)
+  }, FOLLOW_MS)
+}
+
+async function showRun(id) {
+  const run = await (await fetch(`/api/runs/${id}`)).json()
+  const main = document.getElementById("run")
+  main.replaceChildren(hero(run))
+  showCity(run)
+  const column = main.appendChild(make("div", "column"))
+  const prompt = textBlock([run.task, run.system_prompt].filter(Boolean).join("\n\n———\n\n"), false, false)
+  prompt.className = "prompt"
+  prompt.hidden = true
+  column.append(headUpDisplay(prompt), prompt)
+  const timeline = column.appendChild(make("div", "timeline"))
+  timeline.appendChild(make("div", "car")).append(drawing('<svg viewBox="0 0 12 24"><rect class="shell" width="12" height="24" rx="4"/><rect class="glass" x="2" y="5" width="8" height="4.5" rx="1.5"/><rect class="glass" x="2.5" y="16.5" width="7" height="3" rx="1.2"/></svg>'))
+  for (const link of document.querySelectorAll("nav a")) link.classList.toggle("open", link.hash === "#" + id)
+  window.scrollTo(0, 0)
+  showSteps(timeline, run.steps)
+  if (run.live) follow(run, timeline)
+}
+
+async function start() {
+  document.body.dataset.mode = recall("mode", "story")
+  const looks = document.getElementById("looks")
+  for (const name of LOOKS) {
+    const choice = looks.appendChild(make("button", "", name[0].toUpperCase() + name.slice(1)))
+    choice.dataset.look = name
+    choice.onclick = () => setLook(name)
+  }
+  const remembered = recall("look", matchMedia("(prefers-color-scheme: dark)").matches ? "night" : "day")
+  setLook(LOOKS.includes(remembered) ? remembered : LOOKS[0])
+  liveCity(document.getElementById("brand"), "brand", Object.keys(PLANNERS).length, "")
+  const runs = await (await fetch("/api/runs")).json()
+  const list = document.getElementById("runs")
+  for (const run of runs) {
+    const link = list.appendChild(make("a", "slot panel"))
+    link.href = "#" + run.id
+    if (run.thumbnail) link.appendChild(make("img")).src = run.thumbnail
+    else link.append(make("div", "empty"))
+    const words = link.appendChild(make("div"))
+    const population = run.population ? `  ·  ${run.population} people` : ""
+    words.append(make("div", "title", run.title), make("div", "label", day(run.started) + population))
+  }
+  const open = () => location.hash === "#cast" ? showCast() : showRun(location.hash.slice(1) || runs[0].id)
+  window.onhashchange = open
+  window.addEventListener("scroll", showCityAtScroll, { passive: true })
+  if (runs.length) open()
+}
+
+start()
+</script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "runs-viewer",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": ["run", "harness/view_runs.py"],
+      "port": 8765
+    }
+  ]
+}
