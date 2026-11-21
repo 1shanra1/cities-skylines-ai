@@ -19,6 +19,7 @@ namespace CitiesSkylinesAI
     {
         public string[] Errors;
         public int CostCents;
+        public string Estimate;
         public ushort StartJunction;
         public ushort EndJunction;
         public string[] Collisions;
@@ -84,6 +85,7 @@ namespace CitiesSkylinesAI
                 return preview;
             NetworkOutcome built = Create(network, test: false);
             built.CostCents = preview.CostCents;
+            built.Estimate = preview.Estimate;
             built.Collisions = preview.Collisions;
             if (built.Levels.Length == 0)
                 built.Levels = preview.Levels;
@@ -165,11 +167,13 @@ namespace CitiesSkylinesAI
                 nodeBuffer, MaxSegmentsPerBuild,
                 test, testEnds: true, visualize: false, autoFix: true, needMoney: true,
                 invert: false, switchDir: false, NoRelocatedBuilding,
-                out ushort firstNode, out ushort lastNode, out ushort _, out int cost, out int _);
+                out ushort firstNode, out ushort lastNode, out ushort _, out int cost, out int productionRate);
+            string estimate = (network.Info.m_netAI.GetConstructionInfo(productionRate) ?? "").Trim();
             return new NetworkOutcome
             {
                 Errors = CsaiToolErrors.Messages(errors),
                 CostCents = cost,
+                Estimate = estimate,
                 StartJunction = firstNode,
                 EndJunction = lastNode,
                 Levels = DetectLevels(network, nodeBuffer),

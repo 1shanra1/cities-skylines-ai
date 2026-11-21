@@ -359,8 +359,10 @@ csai building_types lists the buildings and how each one is placed.
   rest the game sets the direction. A building that snaps onto a shore lines
   up with the shore instead. Default 0.
 
-The output gives the final position, the direction the front faces and the
-cost. If the game refuses, it gives the game's own reason.
+The output gives the final position, the direction the front faces, the cost,
+and any placement estimate or warning the game shows (such as estimated MW for
+a Wind Turbine, water intake for a Water Pumping Station, or shoreline advice).
+If the game refuses, it gives the game's own reason.
 
 Like a player's build, it demolishes ordinary buildings in its way, such as
 houses, shops and factories that grew on zones; the output lists them. Anything

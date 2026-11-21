@@ -88,6 +88,7 @@ namespace CitiesSkylinesAI
                 "z", (double)outcome.Position.z,
                 "angle", (double)outcome.Angle,
                 "cost_cents", outcome.CostCents,
+                "estimate", outcome.Estimate ?? "",
                 "errors", outcome.Errors,
                 "collisions", outcome.Collisions);
         }

@@ -174,8 +174,6 @@ def everything_unlocked() -> dict[str, set[str]]:
 
 
 def milestone_notes(milestones: list[str], unlocked_before: dict[str, set[str]], popups_closed: int) -> list[str]:
-    if not milestones:
-        return []
     unlocked_after = everything_unlocked()
     notes = []
     features: list[str] = []
@@ -194,7 +192,8 @@ def milestone_notes(milestones: list[str], unlocked_before: dict[str, set[str]],
         newly.append(f"services: {', '.join(services)}")
     newly += [f"{kind}: {', '.join(sorted(unlocked_after[kind] - unlocked_before[kind]))}"
               for kind in unlocked_after if kind != "tiles you can buy" and unlocked_after[kind] - unlocked_before[kind]]
-    notes.append("Now unlocked: " + ("; ".join(newly) if newly else "nothing new") + ".")
+    if milestones or newly:
+        notes.append("Now unlocked: " + ("; ".join(newly) if newly else "nothing new") + ".")
     buyable_before, buyable_after = len(unlocked_before["tiles you can buy"]), len(unlocked_after["tiles you can buy"])
     if buyable_after != buyable_before:
         notes.append(f"Tiles you can buy: {buyable_after} (was {buyable_before}).")
@@ -252,6 +251,8 @@ def build_network(arguments: argparse.Namespace) -> str:
         ))
     if answer.get("curved"):
         lines.append(f"Bend corner: {format_point(answer['bend_x'], answer['bend_z'])}.")
+    if answer.get("estimate"):
+        lines.append(answer["estimate"])
     if answer["errors"]:
         refusal = "The game would refuse it" if arguments.preview else "The game refused it"
         lines.append(f"{refusal}: {'; '.join(answer['errors'])}")
@@ -828,6 +829,8 @@ def place_building(arguments: argparse.Namespace) -> str:
         lines = [f"Built {answer['type']} as building {answer['building']} {where}, for {cost}."]
     else:
         lines = [f"Did not build {answer['type']}."]
+    if answer.get("estimate"):
+        lines.append(answer["estimate"])
     if answer["errors"]:
         refusal = "The game would refuse it" if arguments.preview else "The game refused it"
         lines.append(f"{refusal}: {'; '.join(answer['errors'])}")
@@ -1069,6 +1072,8 @@ def relocate_building(arguments: argparse.Namespace) -> str:
         lines = [f"Relocated {target} from {old} {where}, for {cost}."]
     else:
         lines = [f"Did not relocate {target}."]
+    if answer.get("estimate"):
+        lines.append(answer["estimate"])
     if answer["errors"]:
         refusal = "The game would refuse it" if arguments.preview else "The game refused it"
         lines.append(f"{refusal}: {'; '.join(answer['errors'])}")

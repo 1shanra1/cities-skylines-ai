@@ -12,6 +12,7 @@ namespace CitiesSkylinesAI
         public Vector3 Position;
         public float Angle;
         public int CostCents;
+        public string Estimate;
         public string[] Errors;
         public ushort Building;
         public string[] Collisions;
@@ -101,12 +102,15 @@ namespace CitiesSkylinesAI
             Set(tool, "m_mouseRayValid", true);
             Set(tool, "m_mouseAngle", tool.m_angle * Mathf.Deg2Rad);
             tool.SimulationStep();
+            int productionRate = (int)Get(tool, "m_productionRate");
+            string estimate = (info.m_buildingAI.GetConstructionInfo(productionRate) ?? "").Trim();
             return new PlacementOutcome
             {
                 Info = info,
                 Position = (Vector3)Get(tool, "m_mousePosition"),
                 Angle = (float)Get(tool, "m_mouseAngle"),
                 CostCents = (int)Get(tool, "m_constructionCost"),
+                Estimate = estimate,
                 Errors = CsaiToolErrors.Messages((ToolBase.ToolErrors)Get(tool, "m_placementErrors")),
                 Collisions = CsaiCollisions.FromLastCheck(),
             };
