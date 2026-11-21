@@ -81,6 +81,10 @@ def add_action_commands(commands) -> None:
     network.add_argument("--start-elevation", type=float, metavar="METRES", help="height at --from in 3 m steps for slopes and ramps (default 0)")
     network.add_argument("--end-elevation", type=float, metavar="METRES", help="height at --to in 3 m steps for slopes and ramps (default 0)")
     add_preview_arg(network, "report cost and problems without building")
+    network.add_argument("--out", type=Path, metavar="FILE", help="with --preview, save a visual preview PNG showing the game's native 3D ghost overlay")
+    network.add_argument("--tilt", type=float, metavar="DEGREES", help="camera tilt for --preview --out (default: 90° straight down on ground, 40° angled for bridges/tunnels)")
+    network.add_argument("--rotation", type=float, metavar="DEGREES", help="camera heading for --preview --out (default: 0° facing +z on ground, broadside for bridges/tunnels)")
+    network.add_argument("--pixels", type=int, default=DEFAULT_PIXELS, help="picture width and height in pixels for --preview --out")
 
     menu = add_command(commands, "building_types", "list the buildings in the build menu, unlocked and locked")
     menu.add_argument("name", nargs="?", help="show one building's full description")
@@ -156,8 +160,13 @@ def validate_arguments(parser: argparse.ArgumentParser, arguments: argparse.Name
         parser.error("--tab can only be used with --view")
     if arguments.command == "info" and arguments.guide and not arguments.view:
         parser.error("--guide requires a view name")
-    if arguments.command == "build_network" and arguments.elevation is not None and (arguments.start_elevation is not None or arguments.end_elevation is not None):
-        parser.error("--elevation cannot be combined with --start-elevation or --end-elevation")
+    if arguments.command == "build_network":
+        if arguments.elevation is not None and (arguments.start_elevation is not None or arguments.end_elevation is not None):
+            parser.error("--elevation cannot be combined with --start-elevation or --end-elevation")
+        if arguments.out is not None and not arguments.preview:
+            parser.error("--out can only be used with --preview")
+        if (arguments.tilt is not None or arguments.rotation is not None) and arguments.out is None:
+            parser.error("--tilt and --rotation can only be used with --preview --out")
 
 
 def add_command(commands, name: str, help: str, description: str | None = None) -> argparse.ArgumentParser:
@@ -364,6 +373,15 @@ underground as a tunnel. Check it first with --preview.
 --start-elevation METRES / --end-elevation METRES (optional)
   Builds a ramp, slope or tunnel entrance between two heights (either omitted
   end defaults to 0 m). Cannot be combined with --elevation.
+
+--preview --out FILE.png (optional)
+  Saves a screenshot showing the game's own native 3D ghost preview (blue when
+  valid, red when blocked, orange for demolished buildings), auto-framed around
+  the planned network. Flat ground builds default to a straight-down 90° view
+  with a coordinate grid; bridges, ramps and tunnels default to a 40° side-on
+  3D view (and switch to the underground view for tunnels). Override the camera
+  with --tilt and --rotation if needed. Plain --preview without --out stays
+  fast and text-only.
 
 Each end snaps the way a player's click does:
   - a point on an existing junction joins that junction (and matches its height)

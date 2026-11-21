@@ -208,8 +208,27 @@ def build_network(arguments: argparse.Namespace) -> str:
     else:
         start_elev = arguments.start_elevation if arguments.start_elevation is not None else 0.0
         end_elev = arguments.end_elevation if arguments.end_elevation is not None else 0.0
-    extra = arguments.bend or []
-    answer = send("build_network", arguments.type, *arguments.start, *arguments.end, start_elev, end_elev, mode, *extra)
+    bend = [str(arguments.bend[0]), str(arguments.bend[1])] if arguments.bend else ["", ""]
+    image = arguments.out.resolve() if arguments.out else None
+    out_fields = [
+        str(image) if image else "",
+        "" if arguments.tilt is None else str(arguments.tilt),
+        "" if arguments.rotation is None else str(arguments.rotation),
+        str(arguments.pixels) if image else "",
+    ]
+    timeout = SCREENSHOT_REPLY_TIMEOUT_SECONDS if image else QUICK_REPLY_TIMEOUT_SECONDS
+    answer = send(
+        "build_network",
+        arguments.type,
+        *arguments.start,
+        *arguments.end,
+        start_elev,
+        end_elev,
+        mode,
+        *bend,
+        *out_fields,
+        reply_timeout=timeout,
+    )
     lines = [network_headline(answer, arguments.preview)]
     show_elevation = (
         arguments.elevation is not None
@@ -237,9 +256,36 @@ def build_network(arguments: argparse.Namespace) -> str:
         refusal = "The game would refuse it" if arguments.preview else "The game refused it"
         lines.append(f"{refusal}: {'; '.join(answer['errors'])}")
     lines += collision_lines(answer["collisions"], arguments.preview, refused=bool(answer["errors"]))
+    if image:
+        lines += network_preview_image_lines(image, answer)
     if not arguments.preview and not answer["built"]:
         raise GameError("\n".join(lines))
     return "\n".join(lines)
+
+
+def network_preview_image_lines(image: Path, answer: dict) -> list[str]:
+    pixels = answer["preview_pixels"]
+    area = GroundArea(answer["preview_centre_x"], answer["preview_centre_z"], answer["preview_width"])
+    tilt = answer["preview_tilt"]
+    rotation = answer["preview_rotation"]
+    lines = [f"Saved {image} ({pixels} × {pixels} pixels)."]
+    if abs(tilt - STRAIGHT_DOWN) < 1e-3 and abs(rotation - FACING_POSITIVE_Z) < 1e-3:
+        lines.append(f"It looks straight down on x {area.min_x:.0f} to {area.max_x:.0f} and z {area.min_z:.0f} to {area.max_z:.0f}. Up in the image is +z and right is +x.")
+        spacing = draw_grid(image, area)
+        lines.append(f"Grid lines every {spacing} m are labelled with their x or z value at the image edges.")
+    else:
+        lines.append(
+            f"It looks at ({area.centre_x:.0f}, {area.centre_z:.0f}) facing {facing(rotation)}, tilted {tilt:.0f}° down. "
+            f"About {area.width:.0f} m of ground fits across the middle."
+        )
+    overlay_note = "The game's native 3D preview overlay is shown (blue valid, red blocked, orange demolished)."
+    info_mode = answer.get("preview_info_mode") or ""
+    if info_mode == "Underground":
+        overlay_note += " Underground view is active."
+    elif info_mode:
+        overlay_note += f" {info_mode} view is active."
+    lines.append(overlay_note)
+    return lines
 
 
 def network_headline(answer: dict, preview: bool) -> str:

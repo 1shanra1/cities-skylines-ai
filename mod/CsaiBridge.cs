@@ -32,7 +32,11 @@ namespace CitiesSkylinesAI
                 to: arguments.Point(3),
                 startElevation: arguments.Number(5),
                 endElevation: arguments.Number(6),
-                previewOnly: arguments.Flag(7, "preview", "build")) },
+                previewOnly: arguments.Flag(7, "preview", "build"),
+                previewOutPath: arguments.OptionalText(10),
+                previewTilt: string.IsNullOrEmpty(arguments.OptionalText(11)) ? (float?)null : arguments.Number(11),
+                previewRotation: string.IsNullOrEmpty(arguments.OptionalText(12)) ? (float?)null : arguments.Number(12),
+                previewPixels: string.IsNullOrEmpty(arguments.OptionalText(13)) ? 1536 : arguments.Integer(13)) },
             { "find_networks", arguments => CsaiCommands.FindNetworks(new AreaOnGround
                 {
                     CentreX = arguments.Number(0),

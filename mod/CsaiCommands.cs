@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using ColossalFramework;
+using ColossalFramework.Math;
 using UnityEngine;
 
 namespace CitiesSkylinesAI
@@ -53,33 +55,160 @@ namespace CitiesSkylinesAI
                 "milestone_popups_closed", run.PopUpsClosed);
         }
 
-        public static string BuildNetwork(string type, Vector2 from, Vector2? bend, Vector2 to, float startElevation, float endElevation, bool previewOnly)
+        public static string BuildNetwork(
+            string type,
+            Vector2 from,
+            Vector2? bend,
+            Vector2 to,
+            float startElevation,
+            float endElevation,
+            bool previewOnly,
+            string previewOutPath = "",
+            float? previewTilt = null,
+            float? previewRotation = null,
+            int previewPixels = 1536)
         {
-            return CsaiSimulationThread.Run(() =>
+            bool captureImage = !string.IsNullOrEmpty(previewOutPath);
+            if (captureImage && !previewOnly)
+                return CsaiJson.Error("--out can only be used with --preview");
+            if (previewTilt.HasValue && (previewTilt.Value <= 0f || previewTilt.Value > 90f))
+                return CsaiJson.Error("tilt must be above 0 and at most 90 degrees");
+            if (captureImage && previewPixels <= 0)
+                return CsaiJson.Error("pixels must be greater than 0");
+
+            NetworkPlan network = default;
+            NetworkOutcome outcome = default;
+            CsaiSimulationThread.Run(() =>
             {
-                NetworkPlan network = CsaiNetworkBuilder.Plan(CsaiNetworks.Find(type), from, bend, to, startElevation, endElevation);
-                NetworkOutcome outcome = previewOnly ? CsaiNetworkBuilder.Preview(network) : CsaiNetworkBuilder.Build(network);
-                return CsaiJson.Ok(
-                    "type", network.Info.GetLocalizedTitle(),
-                    "curved", network.Curved,
-                    "built", !previewOnly && outcome.Succeeded,
-                    "errors", outcome.Errors,
-                    "cost_cents", outcome.CostCents,
-                    "levels", outcome.Levels,
-                    "start_x", (double)network.Start.m_position.x,
-                    "start_z", (double)network.Start.m_position.z,
-                    "start_elevation", (double)network.Start.m_elevation,
-                    "start", CsaiNetworkBuilder.DescribeEnd(network.Start),
-                    "start_junction", outcome.StartJunction,
-                    "bend_x", (double)network.Middle.m_position.x,
-                    "bend_z", (double)network.Middle.m_position.z,
-                    "end_x", (double)network.End.m_position.x,
-                    "end_z", (double)network.End.m_position.z,
-                    "end_elevation", (double)network.End.m_elevation,
-                    "end", CsaiNetworkBuilder.DescribeEnd(network.End),
-                    "end_junction", outcome.EndJunction,
-                    "collisions", outcome.Collisions);
+                network = CsaiNetworkBuilder.Plan(CsaiNetworks.Find(type), from, bend, to, startElevation, endElevation);
+                outcome = previewOnly ? CsaiNetworkBuilder.Preview(network) : CsaiNetworkBuilder.Build(network);
+                return 0;
             });
+
+            CameraView previewView = default;
+            string previewInfoMode = "";
+            if (captureImage)
+            {
+                previewView = FrameNetworkPreview(network, previewTilt, previewRotation);
+                previewInfoMode = previewView.InfoMode == InfoManager.InfoMode.None ? "" : previewView.InfoMode.ToString();
+                CsaiPreviewOverlay.Show(NetworkPreviewSpec.From(network, !outcome.Succeeded));
+                try
+                {
+                    CsaiMainThread.RunOverFrames(CsaiScreenshot.Capture(previewView, previewPixels, previewOutPath));
+                }
+                finally
+                {
+                    CsaiPreviewOverlay.Clear();
+                    CsaiSimulationThread.Run(() =>
+                    {
+                        ToolController controller = Singleton<ToolManager>.instance.m_properties;
+                        if (controller != null)
+                            controller.ClearColliding();
+                        return 0;
+                    });
+                }
+            }
+
+            return CsaiJson.Ok(
+                "type", network.Info.GetLocalizedTitle(),
+                "curved", network.Curved,
+                "built", !previewOnly && outcome.Succeeded,
+                "errors", outcome.Errors,
+                "cost_cents", outcome.CostCents,
+                "levels", outcome.Levels,
+                "start_x", (double)network.Start.m_position.x,
+                "start_z", (double)network.Start.m_position.z,
+                "start_elevation", (double)network.Start.m_elevation,
+                "start", CsaiNetworkBuilder.DescribeEnd(network.Start),
+                "start_junction", outcome.StartJunction,
+                "bend_x", (double)network.Middle.m_position.x,
+                "bend_z", (double)network.Middle.m_position.z,
+                "end_x", (double)network.End.m_position.x,
+                "end_z", (double)network.End.m_position.z,
+                "end_elevation", (double)network.End.m_elevation,
+                "end", CsaiNetworkBuilder.DescribeEnd(network.End),
+                "end_junction", outcome.EndJunction,
+                "collisions", outcome.Collisions,
+                "preview_path", captureImage ? previewOutPath : "",
+                "preview_pixels", captureImage ? previewPixels : 0,
+                "preview_centre_x", captureImage ? (double)previewView.TargetX : 0.0,
+                "preview_centre_z", captureImage ? (double)previewView.TargetZ : 0.0,
+                "preview_width", captureImage ? (double)previewView.Width : 0.0,
+                "preview_tilt", captureImage ? (double)previewView.Tilt : 0.0,
+                "preview_rotation", captureImage ? (double)previewView.Rotation : 0.0,
+                "preview_info_mode", previewInfoMode);
+        }
+
+        private static CameraView FrameNetworkPreview(NetworkPlan network, float? tiltOverride, float? rotationOverride)
+        {
+            Vector3 start = network.Start.m_position;
+            Vector3 end = network.End.m_position;
+            float minX = Mathf.Min(start.x, end.x);
+            float maxX = Mathf.Max(start.x, end.x);
+            float minZ = Mathf.Min(start.z, end.z);
+            float maxZ = Mathf.Max(start.z, end.z);
+
+            if (network.Curved)
+            {
+                Bezier3 bezier = default;
+                bezier.a = start;
+                bezier.d = end;
+                NetSegment.CalculateMiddlePoints(bezier.a, network.Middle.m_direction, bezier.d, -network.End.m_direction, true, true, out bezier.b, out bezier.c);
+                foreach (float t in new[] { 0.25f, 0.5f, 0.75f })
+                {
+                    Vector3 sample = bezier.Position(t);
+                    minX = Mathf.Min(minX, sample.x);
+                    maxX = Mathf.Max(maxX, sample.x);
+                    minZ = Mathf.Min(minZ, sample.z);
+                    maxZ = Mathf.Max(maxZ, sample.z);
+                }
+            }
+
+            float minElev = Mathf.Min(network.Start.m_elevation, network.End.m_elevation);
+            float maxAbsElev = Mathf.Max(Mathf.Abs(network.Start.m_elevation), Mathf.Abs(network.End.m_elevation));
+            bool hasElevation = maxAbsElev > 0.5f;
+
+            float tilt = tiltOverride ?? (hasElevation ? 40f : 90f);
+            float rotation;
+            if (rotationOverride.HasValue)
+            {
+                rotation = rotationOverride.Value;
+            }
+            else if (hasElevation)
+            {
+                float dx = end.x - start.x;
+                float dz = end.z - start.z;
+                float vx = -dz;
+                float vz = dx;
+                if (vz < 0f || (Mathf.Abs(vz) < 1e-3f && vx < 0f))
+                {
+                    vx = -vx;
+                    vz = -vz;
+                }
+                rotation = (Mathf.Atan2(vx, vz) * Mathf.Rad2Deg + 360f) % 360f;
+            }
+            else
+            {
+                rotation = 0f;
+            }
+
+            float span = Mathf.Max(maxX - minX, maxZ - minZ);
+            float width = hasElevation
+                ? Mathf.Max(180f, span * 1.65f + maxAbsElev * 2.5f)
+                : Mathf.Max(160f, span * 1.55f);
+
+            network.Info.m_netAI.GetPlacementInfoMode(out InfoManager.InfoMode mode, out InfoManager.SubInfoMode subMode, minElev);
+
+            return new CameraView
+            {
+                TargetX = (minX + maxX) * 0.5f,
+                TargetZ = (minZ + maxZ) * 0.5f,
+                Width = width,
+                Rotation = rotation,
+                Tilt = tilt,
+                InfoMode = mode,
+                InfoSubMode = subMode,
+            };
         }
 
         public static string MapTiles()
