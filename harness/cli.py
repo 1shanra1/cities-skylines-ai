@@ -58,6 +58,13 @@ def add_view_commands(commands) -> None:
     econ = add_command(commands, "economy", "income, expenses, tax rates, service budgets and loans", ECONOMY_GUIDE)
     econ.add_argument("--details", action="store_true", help="include per-level zone, transit mode, tourism and road-toll breakdowns")
 
+    inspect_cmd = add_command(commands, "inspect", "read a building or road's info window", INSPECT_GUIDE)
+    inspect_target = inspect_cmd.add_mutually_exclusive_group(required=True)
+    add_point_arg(inspect_target, "--at", "ground point to inspect")
+    inspect_target.add_argument("--segment", type=int, metavar="ID", help="network segment id to inspect")
+    inspect_target.add_argument("--building", type=int, metavar="ID", help="building id to inspect")
+    inspect_cmd.add_argument("--layer", choices=BULLDOZE_LAYERS, help="which layer to hit with --at (default: surface)")
+
 
 def add_action_commands(commands) -> None:
     advance = add_command(commands, "advance_time", "let game time pass, then pause again")
@@ -119,7 +126,7 @@ def validate_arguments(parser: argparse.ArgumentParser, arguments: argparse.Name
             parser.error("zone takes either --from and --to, or --fill")
         if not arguments.fill and not (arguments.start and arguments.end):
             parser.error("a rectangle needs both --from and --to")
-    if arguments.command == "bulldoze" and arguments.layer and not arguments.at:
+    if arguments.command in ("bulldoze", "inspect") and arguments.layer and not arguments.at:
         parser.error("--layer can only be used with --at")
     if arguments.command == "look" and arguments.tab and not arguments.view:
         parser.error("--tab can only be used with --view")
@@ -454,3 +461,26 @@ Examples:
   csai loan take 1
   csai loan take "Silver Sunset Bank"
   csai loan repay 1"""
+
+
+INSPECT_GUIDE = """\
+Read the info window for one building or road/network segment, the same details
+a player sees when clicking it in the game.
+
+Choose the target in one of three ways:
+  --at X Z       the object on top at that ground point, from straight above.
+                 Ignores trees and props.
+  --building ID  a specific building (an id from csai place_building,
+                 csai problems or a collision message)
+  --segment ID   a specific network segment (an id from csai find --segments
+                 or a collision message)
+
+--layer LAYER (with --at only)
+  surface   roads, power lines, bridges and buildings (the default)
+  pipes     underground water and sewage pipes only
+  tunnels   underground road, rail and metro tunnels only
+
+Examples:
+  csai inspect --building 124
+  csai inspect --at 240 -320
+  csai inspect --segment 412"""

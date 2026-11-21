@@ -78,7 +78,7 @@ namespace CitiesSkylinesAI
                 previewOnly: arguments.Flag(4, "preview", "build")) },
             { "bulldoze_at", arguments => CsaiCommands.BulldozeAt(
                 at: arguments.Point(0),
-                layer: arguments.Choice<BulldozeLayer>(2),
+                layer: arguments.Choice<TargetLayer>(2),
                 previewOnly: arguments.Flag(3, "preview", "bulldoze")) },
             { "bulldoze_segment", arguments => CsaiCommands.BulldozeSegment(
                 id: arguments.Integer(0),
@@ -86,6 +86,13 @@ namespace CitiesSkylinesAI
             { "bulldoze_building", arguments => CsaiCommands.BulldozeBuilding(
                 id: arguments.Integer(0),
                 previewOnly: arguments.Flag(1, "preview", "bulldoze")) },
+            { "inspect_at", arguments => CsaiCommands.InspectAt(
+                at: arguments.Point(0),
+                layer: arguments.Choice<TargetLayer>(2)) },
+            { "inspect_segment", arguments => CsaiCommands.InspectSegment(
+                id: arguments.Integer(0)) },
+            { "inspect_building", arguments => CsaiCommands.InspectBuilding(
+                id: arguments.Integer(0)) },
         };
 
         private const int PortAttempts = 25;

@@ -9,6 +9,7 @@ from build_menu import BuildingType, details, front_heading, game_rotation, pars
 from cli import FACING_POSITIVE_Z, STRAIGHT_DOWN, parse_arguments
 from collisions import collision_lines
 from economy import format_cents, format_economy, format_signed_whole
+from inspect_object import format_inspect
 from map_grid import (
     TILE_METRES,
     GroundArea,
@@ -657,6 +658,30 @@ def bulldoze_refusal(target: str, errors: list[str], preview: bool) -> str:
     raise GameError(f"Did not bulldoze {target}.\nThe game refused it: {reasons}")
 
 
+def inspect_object(arguments: argparse.Namespace) -> str:
+    if arguments.at:
+        answer = send("inspect_at", *arguments.at, arguments.layer or "surface")
+    elif arguments.segment is not None:
+        answer = send("inspect_segment", arguments.segment)
+    else:
+        answer = send("inspect_building", arguments.building)
+    if not answer["found"]:
+        raise GameError(nothing_to_inspect(arguments))
+    return format_inspect(answer)
+
+
+def nothing_to_inspect(arguments: argparse.Namespace) -> str:
+    if arguments.segment is not None:
+        return f"There is no network segment {arguments.segment}."
+    if arguments.building is not None:
+        return f"There is no building {arguments.building}."
+    layer = arguments.layer or "surface"
+    where = format_point(*arguments.at)
+    if layer == "surface":
+        return f"Nothing to inspect at {where}."
+    return f"Nothing to inspect at {where} on the {layer} layer."
+
+
 def table(headings: list[str], rows: list[list[str]]) -> list[str]:
     widths = [max(len(cell) for cell in column) for column in zip(headings, *rows)]
     return ["  " + "  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in [headings, *rows]]
@@ -672,6 +697,7 @@ COMMANDS = {
     "info": info,
     "demand": demand,
     "economy": economy,
+    "inspect": inspect_object,
     "advance_time": advance_time,
     "network_types": network_types,
     "build_network": build_network,

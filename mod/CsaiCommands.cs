@@ -277,7 +277,7 @@ namespace CitiesSkylinesAI
             });
         }
 
-        public static string BulldozeAt(Vector2 at, BulldozeLayer layer, bool previewOnly)
+        public static string BulldozeAt(Vector2 at, TargetLayer layer, bool previewOnly)
         {
             return CsaiSimulationThread.Run(() => FormatBulldoze(CsaiBulldozer.At(at, layer, previewOnly), previewOnly));
         }
@@ -294,6 +294,25 @@ namespace CitiesSkylinesAI
             if (id <= 0 || id > ushort.MaxValue)
                 return CsaiJson.Ok("found", false, "bulldozed", false, "kind", "", "id", 0, "secondary_id", 0, "name", "", "x", 0.0, "z", 0.0, "refund_cents", 0, "errors", new string[0]);
             return CsaiSimulationThread.Run(() => FormatBulldoze(CsaiBulldozer.Building((ushort)id, previewOnly), previewOnly));
+        }
+
+        public static string InspectAt(Vector2 at, TargetLayer layer)
+        {
+            return CsaiSimulationThread.Run(() => CsaiInspect.At(at, layer));
+        }
+
+        public static string InspectSegment(int id)
+        {
+            if (id <= 0 || id > ushort.MaxValue)
+                return CsaiJson.Ok("found", false, "kind", "");
+            return CsaiSimulationThread.Run(() => CsaiInspect.Segment((ushort)id));
+        }
+
+        public static string InspectBuilding(int id)
+        {
+            if (id <= 0 || id > ushort.MaxValue)
+                return CsaiJson.Ok("found", false, "kind", "");
+            return CsaiSimulationThread.Run(() => CsaiInspect.Building((ushort)id));
         }
 
         private static string FormatBulldoze(BulldozeOutcome outcome, bool previewOnly)

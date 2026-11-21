@@ -19,6 +19,30 @@ namespace CitiesSkylinesAI
             return rows.ToArray();
         }
 
+        public static string[] ForBuilding(ushort id)
+        {
+            BuildingManager buildings = Singleton<BuildingManager>.instance;
+            Building building = buildings.m_buildings.m_buffer[id];
+            Notification.ProblemStruct problems = building.m_problems;
+            if ((building.m_flags & Building.Flags.Abandoned) != 0)
+                problems |= Notification.Problem1.FatalProblem;
+            return ShortRows(problems, building.Info);
+        }
+
+        public static string[] ForSegment(ushort id)
+        {
+            NetSegment segment = Singleton<NetManager>.instance.m_segments.m_buffer[id];
+            return ShortRows(segment.m_problems, null);
+        }
+
+        private static string[] ShortRows(Notification.ProblemStruct problems, BuildingInfo info)
+        {
+            List<string> rows = new List<string>();
+            foreach (string[] problem in Described(problems, info))
+                rows.Add(problem[0] + CsaiBridgeFormat.Separator + problem[1].Replace("\n", " "));
+            return rows.ToArray();
+        }
+
         private static void AddBuildings(List<string> rows)
         {
             BuildingManager buildings = Singleton<BuildingManager>.instance;
