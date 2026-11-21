@@ -132,6 +132,99 @@ namespace CitiesSkylinesAI
                 Stats = GarbagePanel,
                 Legend = _ => GarbageLegend(),
             },
+            new InfoViewSpec
+            {
+                Slug = "education",
+                Mode = InfoManager.InfoMode.Education,
+                TitleKey = "INFO_EDUCATION_TITLE",
+                FallbackTitle = "Education",
+                HasStats = true,
+                DefaultSubMode = InfoManager.SubInfoMode.Default,
+                Tabs = new[]
+                {
+                    new InfoTabSpec { Slug = "elementary", Title = "Elementary", SubMode = InfoManager.SubInfoMode.Default },
+                    new InfoTabSpec { Slug = "high_school", Title = "High School", SubMode = InfoManager.SubInfoMode.WaterPower },
+                    new InfoTabSpec { Slug = "university", Title = "University", SubMode = InfoManager.SubInfoMode.WindPower },
+                    new InfoTabSpec
+                    {
+                        Slug = "library",
+                        Title = "Public Library",
+                        SubMode = InfoManager.SubInfoMode.LibraryEducation,
+                        IsUnlocked = () => ToolsModifierControl.IsUnlocked(ItemClass.Service.Beautification),
+                        Milestone = () => CsaiEconomy.ServiceMilestone(ItemClass.Service.Beautification),
+                    },
+                },
+                Stats = EducationPanel,
+                Legend = EducationLegend,
+            },
+            new InfoViewSpec
+            {
+                Slug = "happiness",
+                Mode = InfoManager.InfoMode.Happiness,
+                TitleKey = "INFO_HAPPINESS_TITLE",
+                FallbackTitle = "Citizen Happiness",
+                HasStats = true,
+                DefaultSubMode = InfoManager.SubInfoMode.Default,
+                Tabs = new InfoTabSpec[0],
+                Stats = HappinessPanel,
+                Legend = _ => HappinessLegend(),
+            },
+            new InfoViewSpec
+            {
+                Slug = "health",
+                Mode = InfoManager.InfoMode.Health,
+                TitleKey = "INFO_HEALTH_TITLE",
+                FallbackTitle = "Health",
+                HasStats = true,
+                DefaultSubMode = InfoManager.SubInfoMode.Default,
+                Tabs = new[]
+                {
+                    new InfoTabSpec { Slug = "healthcare", Title = "Healthcare", SubMode = InfoManager.SubInfoMode.Default },
+                    new InfoTabSpec { Slug = "deathcare", Title = "Deathcare", SubMode = InfoManager.SubInfoMode.WaterPower },
+                    new InfoTabSpec
+                    {
+                        Slug = "childcare",
+                        Title = "Childcare",
+                        SubMode = InfoManager.SubInfoMode.WindPower,
+                        IsUnlocked = () => IsMilestoneUnlocked(ProgressionMilestone(3)),
+                        Milestone = () => ProgressionMilestone(3),
+                    },
+                    new InfoTabSpec
+                    {
+                        Slug = "eldercare",
+                        Title = "Eldercare",
+                        SubMode = InfoManager.SubInfoMode.PipeWater,
+                        IsUnlocked = () => IsMilestoneUnlocked(ProgressionMilestone(3)),
+                        Milestone = () => ProgressionMilestone(3),
+                    },
+                },
+                Stats = HealthPanel,
+                Legend = _ => HealthLegend(),
+            },
+            new InfoViewSpec
+            {
+                Slug = "wind",
+                Mode = InfoManager.InfoMode.Wind,
+                TitleKey = "INFO_WIND_TITLE",
+                FallbackTitle = "Wind",
+                HasStats = false,
+                DefaultSubMode = InfoManager.SubInfoMode.Default,
+                Tabs = new InfoTabSpec[0],
+                Stats = null,
+                Legend = _ => WindLegend(),
+            },
+            new InfoViewSpec
+            {
+                Slug = "traffic",
+                Mode = InfoManager.InfoMode.Traffic,
+                TitleKey = "INFO_TRAFFIC_TITLE",
+                FallbackTitle = "Traffic",
+                HasStats = true,
+                DefaultSubMode = InfoManager.SubInfoMode.Default,
+                Tabs = new InfoTabSpec[0],
+                Stats = TrafficPanel,
+                Legend = _ => TrafficLegend(),
+            },
         };
 
         public static string[] ListRows()
@@ -358,6 +451,218 @@ namespace CitiesSkylinesAI
                 LegendRow.Gradient(Locale.Get("INFO_GARBAGE_AMOUNT"), "Low", "High", 0, c.m_targetColor, c.m_negativeColor),
                 LegendRow.Gradient(Locale.Get("INFO_GARBAGE_LANDFILL"), "Empty", "Full", 0, c.m_targetColor, c.m_negativeColor),
                 LegendRow.Gradient(Locale.Get("INFO_GARBAGE_COVERAGE"), "Poor", "Good", 0, cov.m_badCoverage, cov.m_goodCoverage),
+            };
+        }
+
+        private static MilestoneInfo ProgressionMilestone(int index)
+        {
+            MilestoneInfo[] milestones = Singleton<UnlockManager>.instance.m_properties?.m_progressionMilestones;
+            if (milestones == null || index < 0 || index >= milestones.Length)
+                return null;
+            return milestones[index];
+        }
+
+        private static bool IsMilestoneUnlocked(MilestoneInfo milestone)
+        {
+            return milestone == null || Singleton<UnlockManager>.instance.Unlocked(milestone);
+        }
+
+        private static int PercentOf(int value, int total)
+        {
+            if (total <= 0)
+                return 0;
+            return Mathf.Clamp(Mathf.RoundToInt((float)value / total * 100f), 0, 100);
+        }
+
+        private static string[] EducationPanel()
+        {
+            District city = Singleton<DistrictManager>.instance.m_districts.m_buffer[0];
+            int ed0 = (int)city.m_educated0Data.m_finalCount;
+            int ed1 = (int)city.m_educated1Data.m_finalCount;
+            int ed2 = (int)city.m_educated2Data.m_finalCount;
+            int ed3 = (int)city.m_educated3Data.m_finalCount;
+            int total = ed0 + ed1 + ed2 + ed3;
+            int p0 = PercentOf(ed0, total);
+            int p1 = PercentOf(ed1, total);
+            int p2 = PercentOf(ed2, total);
+            int p3 = PercentOf(ed3, total);
+            int sum = p0 + p1 + p2 + p3;
+            if (sum != 0 && sum != 100)
+                p0 = 100 - (p1 + p2 + p3);
+
+            List<string> lines = new List<string>
+            {
+                Locale.Get("INFO_EDUCATION_TITLE"),
+                $"Citizens: Uneducated {p0}%, Educated {p1}%, Well Educated {p2}%, Highly Educated {p3}%",
+                "",
+                Locale.Get("INFO_EDUCATION_ELEMENTARY"),
+                "  " + StringUtils.SafeFormat(Locale.Get("INFO_EDUCATION_GRADUATEPERCENT"), city.GetEducation1Rate()),
+                "  " + StringUtils.SafeFormat(Locale.Get("INFO_EDUCATION_ELIGIBLE"), city.GetEducation1Need()),
+                "  " + StringUtils.SafeFormat(Locale.Get("INFO_EDUCATION_CAPACITY"), city.GetEducation1Capacity()),
+                Locale.Get("INFO_EDUCATION_HIGH"),
+                "  " + StringUtils.SafeFormat(Locale.Get("INFO_EDUCATION_GRADUATEPERCENT"), city.GetEducation2Rate()),
+                "  " + StringUtils.SafeFormat(Locale.Get("INFO_EDUCATION_ELIGIBLE"), city.GetEducation2Need()),
+                "  " + StringUtils.SafeFormat(Locale.Get("INFO_EDUCATION_CAPACITY"), city.GetEducation2Capacity()),
+                Locale.Get("INFO_EDUCATION_UNIVERSITY"),
+                "  " + StringUtils.SafeFormat(Locale.Get("INFO_EDUCATION_GRADUATEPERCENT"), city.GetEducation3Rate()),
+                "  " + StringUtils.SafeFormat(Locale.Get("INFO_EDUCATION_ELIGIBLE"), city.GetEducation3Need()),
+                "  " + StringUtils.SafeFormat(Locale.Get("INFO_EDUCATION_CAPACITY"), city.GetEducation3Capacity()),
+            };
+
+            if (ToolsModifierControl.IsUnlocked(ItemClass.Service.Beautification))
+            {
+                lines.Add(Locale.Get("INFO_EDUCATION_LIBRARY"));
+                lines.Add("  " + StringUtils.SafeFormat(Locale.Get("INFO_EDUCATION_LIBRARYVISITORS"), city.GetLibraryVisitorCount()));
+                lines.Add("  " + StringUtils.SafeFormat(Locale.Get("INFO_EDUCATION_LIBRARYCAPACITY"), city.GetLibraryCapacity()));
+            }
+            else
+            {
+                lines.Add(Locale.Get("INFO_EDUCATION_LIBRARY") + ": locked" + CsaiEconomy.LockSuffix(CsaiEconomy.ServiceMilestone(ItemClass.Service.Beautification)));
+            }
+            return lines.ToArray();
+        }
+
+        private static LegendRow[] EducationLegend(InfoManager.SubInfoMode subMode)
+        {
+            InfoProperties.ModeProperties c = ModeColours(InfoManager.InfoMode.Education);
+            CoverageProperties cov = Singleton<CoverageManager>.instance.m_properties;
+            string buildings = Locale.Exists("INFO_EDUCATION_BUILDING", ((int)subMode).ToString())
+                ? Locale.Get("INFO_EDUCATION_BUILDING", (int)subMode)
+                : Locale.Get("INFO_EDUCATION_SCHOOLS");
+            string rateLabel = subMode == InfoManager.SubInfoMode.LibraryEducation
+                ? Locale.Get("INFO_EDUCATION_LIBRARYAVAILABILITY")
+                : Locale.Get("INFO_EDUCATION_GRADUATED");
+            return new[]
+            {
+                LegendRow.Swatch(buildings, Locale.Get("INFO_ACTIVE"), c.m_activeColor),
+                LegendRow.Swatch(buildings, Locale.Get("INFO_INACTIVE"), c.m_inactiveColor),
+                LegendRow.Gradient(rateLabel, "Low", "High", 0, c.m_negativeColor, c.m_targetColor),
+                LegendRow.Gradient(Locale.Get("INFO_EDUCATION_COVERAGE"), "Poor", "Good", 0, cov.m_badCoverage, cov.m_goodCoverage),
+            };
+        }
+
+        private static string[] HappinessPanel()
+        {
+            District city = Singleton<DistrictManager>.instance.m_districts.m_buffer[0];
+            return new[]
+            {
+                Locale.Get("INFO_HAPPINESS_TITLE"),
+                HappinessLine("INFO_HAPPINESS_RESIDENTIAL", city.m_residentialData),
+                HappinessLine("INFO_HAPPINESS_COMMERCIAL", city.m_commercialData),
+                HappinessLine("INFO_HAPPINESS_INDUSTRIAL", city.m_industrialData),
+                HappinessLine("INFO_HAPPINESS_OFFICE", city.m_officeData),
+            };
+        }
+
+        private static string HappinessLine(string key, DistrictPrivateData data)
+        {
+            string label = Locale.Get(key);
+            if (data.m_finalHomeOrWorkCount == 0)
+                return $"{label} - no buildings";
+            return $"{label} - {data.m_finalHappiness}%";
+        }
+
+        private static LegendRow[] HappinessLegend()
+        {
+            InfoProperties.ModeProperties c = ModeColours(InfoManager.InfoMode.Happiness);
+            return new[]
+            {
+                LegendRow.Gradient(Locale.Get("INFO_HAPPINESS_TITLE"), "Unhappy", "Happy", 5, c.m_negativeColor, c.m_targetColor),
+            };
+        }
+
+        private static string[] HealthPanel()
+        {
+            District city = Singleton<DistrictManager>.instance.m_districts.m_buffer[0];
+            int deadCapacity = city.GetDeadCapacity();
+            int deadStored = city.GetDeadAmount();
+            int cemeteryUsage = deadCapacity > 0 ? Mathf.RoundToInt((float)deadStored / deadCapacity * 100f) : 0;
+
+            List<string> lines = new List<string>
+            {
+                Locale.Get("INFO_HEALTH_TITLE"),
+                "",
+                Locale.Get("INFO_HEALTH_HEALTHCARE"),
+                $"  {Locale.Get("INFO_HEALTH_AVERAGE")} - {city.m_residentialData.m_finalHealth}%",
+                "  " + StringUtils.SafeFormat(Locale.Get("INFO_HEALTH_SICKS"), city.GetSickCount()),
+                "  " + StringUtils.SafeFormat(Locale.Get("INFO_HEALTH_HEALCAPACITY"), city.GetHealCapacity()),
+                Locale.Get("INFO_HEALTH_DEATHCARE"),
+                $"  {Locale.Get("INFO_HEALTH_CEMETARYUSAGE")} - {cemeteryUsage}%",
+                "  " + StringUtils.SafeFormat(Locale.Get("INFO_HEALTH_DEADS"), deadStored),
+                "  Cemetery " + StringUtils.SafeFormat(Locale.Get("INFO_HEALTH_CEMETARYCAPACITY"), deadCapacity).ToLowerInvariant(),
+                "  " + StringUtils.SafeFormat(Locale.Get("INFO_HEALTH_DECEASED"), city.GetDeadCount()),
+                "  Crematorium " + StringUtils.SafeFormat(Locale.Get("INFO_HEALTH_CREMATORIUMCAPACITY"), city.GetCremateCapacity()).ToLowerInvariant(),
+            };
+
+            MilestoneInfo careMilestone = ProgressionMilestone(3);
+            if (IsMilestoneUnlocked(careMilestone))
+            {
+                int children = (int)(city.m_childData.m_finalCount + city.m_teenData.m_finalCount);
+                int childHealth = children != 0 ? (int)city.m_childHealthData.m_finalCount / children : 0;
+                lines.Add(Locale.Get("INFO_HEALTH_CHILDCARE"));
+                lines.Add($"  {Locale.Get("INFO_HEALTH_AVERAGE")} - {childHealth}%");
+                lines.Add("  " + StringUtils.SafeFormat(Locale.Get("INFO_HEALTH_CHILDCARE_CHILDCOUNT"), children));
+                lines.Add("  " + StringUtils.SafeFormat(Locale.Get("INFO_HEALTH_CHILDCARE_SICKCHILDCOUNT"), (int)city.m_childSickData.m_finalCount));
+                lines.Add("  " + StringUtils.SafeFormat(Locale.Get("INFO_HEALTH_CHILDCARE_BIRTHRATE"), (int)city.m_birthData.m_finalCount));
+
+                int seniors = (int)city.m_seniorData.m_finalCount;
+                int seniorHealth = seniors != 0 ? (int)city.m_seniorHealthData.m_finalCount / seniors : 0;
+                lines.Add(Locale.Get("INFO_HEALTH_ELDERCARE"));
+                lines.Add($"  {Locale.Get("INFO_HEALTH_AVERAGE")} - {seniorHealth}%");
+                lines.Add("  " + StringUtils.SafeFormat(Locale.Get("INFO_HEALTH_ELDERCARE_SENIORCOUNT"), seniors));
+                lines.Add("  " + StringUtils.SafeFormat(Locale.Get("INFO_HEALTH_ELDERCARE_SICKSENIORCOUNT"), (int)city.m_seniorSickData.m_finalCount));
+                lines.Add("  " + StringUtils.SafeFormat(Locale.Get("INFO_HEALTH_ELDERCARE_AVERAGELIFESPAN"), city.GetAverageLifespan()));
+            }
+            else
+            {
+                string lockSuffix = CsaiEconomy.LockSuffix(careMilestone);
+                lines.Add($"{Locale.Get("INFO_HEALTH_CHILDCARE")}: locked{lockSuffix}");
+                lines.Add($"{Locale.Get("INFO_HEALTH_ELDERCARE")}: locked{lockSuffix}");
+            }
+            return lines.ToArray();
+        }
+
+        private static LegendRow[] HealthLegend()
+        {
+            InfoProperties.ModeProperties c = ModeColours(InfoManager.InfoMode.Health);
+            CoverageProperties cov = Singleton<CoverageManager>.instance.m_properties;
+            string buildings = Locale.Get("INFO_HEALTH_BUILDINGS");
+            return new[]
+            {
+                LegendRow.Swatch(buildings, Locale.Get("INFO_ACTIVE"), c.m_activeColor),
+                LegendRow.Swatch(buildings, Locale.Get("INFO_INACTIVE"), c.m_inactiveColor),
+                LegendRow.Gradient(Locale.Get("INFO_HEALTH_HEALTH"), "Low", "High", 6, c.m_negativeColor, c.m_targetColor),
+                LegendRow.Gradient(Locale.Get("INFO_HEALTH_COVERAGE"), "Poor", "Good", 0, cov.m_badCoverage, cov.m_goodCoverage),
+            };
+        }
+
+        private static LegendRow[] WindLegend()
+        {
+            InfoProperties properties = Singleton<InfoManager>.instance.m_properties;
+            InfoProperties.ModeProperties c = properties.m_modeProperties[(int)InfoManager.InfoMode.Wind];
+            return new[]
+            {
+                LegendRow.Gradient(Locale.Get("INFO_WIND_TITLE"), Locale.Get("INFO_WIND_CALM"), Locale.Get("INFO_WIND_STRONG"), 0, c.m_negativeColor, c.m_targetColor),
+                LegendRow.Gradient(Locale.Get("INFO_WIND_BUILDINGS"), "Low", "High", 6, properties.m_neutralColor, c.m_activeColor),
+            };
+        }
+
+        private static string[] TrafficPanel()
+        {
+            int flow = Mathf.RoundToInt(Singleton<VehicleManager>.instance.m_lastTrafficFlow);
+            return new[]
+            {
+                Locale.Get("INFO_TRAFFIC_TITLE"),
+                LocaleFormatter.FormatGeneric("INFO_TRAFFIC_AVGTRAFFICFLOW", flow),
+            };
+        }
+
+        private static LegendRow[] TrafficLegend()
+        {
+            InfoProperties.ModeProperties c = ModeColours(InfoManager.InfoMode.Traffic);
+            return new[]
+            {
+                LegendRow.Gradient(Locale.Get("INFO_TRAFFIC_TITLE"), "Flowing", "Congested", 0, c.m_targetColor, c.m_negativeColor),
             };
         }
     }
