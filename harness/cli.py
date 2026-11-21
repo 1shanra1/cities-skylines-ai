@@ -34,8 +34,8 @@ def add_view_commands(commands) -> None:
     view.add_argument("--no-grid", action="store_true", help="leave out the coordinate grid")
     overlays = view.add_mutually_exclusive_group()
     overlays.add_argument("--zones", action="store_true", help="show the zone grid, as the game does while zoning")
-    overlays.add_argument("--electricity", action="store_true", help="show the game's electricity view")
-    overlays.add_argument("--water", action="store_true", help="show the game's water view")
+    overlays.add_argument("--view", metavar="NAME", help="show one of the game's info views (csai info lists them)")
+    view.add_argument("--tab", metavar="TAB", help="sub-tab for a tabbed --view, for example 'deathcare' or 'high_school'")
 
     lookup = add_command(commands, "find", "list the networks and junctions in an area", FIND_GUIDE)
     add_area_args(lookup)
@@ -47,12 +47,10 @@ def add_view_commands(commands) -> None:
     trouble = add_command(commands, "problems", "list every problem icon in the city, grouped by problem and street", PROBLEMS_GUIDE)
     add_area_args(trouble, centre_default=None, centre_help="only list problems in this area")
 
-    add_command(commands, "electricity", "the numbers on the game's electricity view panel",
-                "Print the numbers the game shows on its electricity view panel, in the game's own words. "
-                "csai look --electricity shows the same view as a picture.")
-    add_command(commands, "water", "the numbers on the game's water view panel",
-                "Print the numbers the game shows on its water view panel, in the game's own words. "
-                "csai look --water shows the same view as a picture.")
+    info_cmd = add_command(commands, "info", "list the game's info views or print one info view's panel numbers", INFO_GUIDE)
+    info_cmd.add_argument("view", nargs="?", help="info view name or slug to inspect, for example 'electricity' or 'traffic'")
+    info_cmd.add_argument("--guide", action="store_true", help="include the game's built-in advisor explanation for this view")
+
     add_command(commands, "demand", "the game's residential, commercial and industry or office demand bars",
                 "Print the game's three zone demand bars: the text the game shows when you point at "
                 "each bar, and how full the bar is, from 0 to 100.")
@@ -123,6 +121,10 @@ def validate_arguments(parser: argparse.ArgumentParser, arguments: argparse.Name
             parser.error("a rectangle needs both --from and --to")
     if arguments.command == "bulldoze" and arguments.layer and not arguments.at:
         parser.error("--layer can only be used with --at")
+    if arguments.command == "look" and arguments.tab and not arguments.view:
+        parser.error("--tab can only be used with --view")
+    if arguments.command == "info" and arguments.guide and not arguments.view:
+        parser.error("--guide requires a view name")
 
 
 def add_command(commands, name: str, help: str, description: str | None = None) -> argparse.ArgumentParser:
@@ -350,12 +352,13 @@ Choose what the picture shows:
                    90 faces +x, 180 faces -z, 270 faces -x.
   --zones          the zone grid, the way the game draws it while the
                    zoning tool is open
-  --electricity    the game's electricity view, the one the game opens
-                   while the power line tool is selected
-  --water          the game's water view, the one the game opens while the
-                   water pipe tool is selected
-The --zones, --electricity and --water pictures carry a legend strip below
-the map.
+  --view NAME      one of the game's info views, such as electricity, water,
+                   traffic, pollution or health. csai info lists every view
+                   and whether it is unlocked.
+  --tab TAB        sub-tab for a tabbed --view (for example deathcare on
+                   health, or high_school on education)
+Pictures with --zones or --view carry a legend strip below the map when the
+view has one.
 
 Straight-down pictures facing +z have up = +z and right = +x, and carry a grid
 labelled with world coordinates, so you can read positions off them. Any other
@@ -364,7 +367,25 @@ angle has no grid, because perspective makes distances uneven.
 Examples:
   csai look --centre 0 0 --width 1920
   csai look --centre 400 -150 --width 200
+  csai look --centre 400 -150 --width 600 --view electricity
   csai look --centre 400 -150 --width 300 --tilt 40 --rotation 90"""
+
+
+INFO_GUIDE = """\
+List the game's info views or print the summary numbers on one info view's
+panel.
+
+Without a view name, this lists every info view, whether it is unlocked,
+whether its panel has summary numbers, and any sub-tabs it supports.
+
+With a view name (slug or game title, case-insensitive), this prints that
+view's panel numbers in the game's own words. Pass --guide to also print the
+game's built-in advisor explanation of how that view and system work.
+
+Examples:
+  csai info
+  csai info electricity
+  csai info garbage --guide"""
 
 
 BUY_TILE_GUIDE = """\

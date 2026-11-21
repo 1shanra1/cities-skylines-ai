@@ -3,6 +3,7 @@ using System.Collections;
 using System.IO;
 using System.Reflection;
 using ColossalFramework;
+using ColossalFramework.UI;
 using UnityEngine;
 
 namespace CitiesSkylinesAI
@@ -14,7 +15,9 @@ namespace CitiesSkylinesAI
         public float Width;
         public float Rotation;
         public float Tilt;
-        public LookOverlay Overlay;
+        public bool RenderZones;
+        public InfoManager.InfoMode InfoMode;
+        public InfoManager.SubInfoMode InfoSubMode;
     }
 
     public struct CameraPose
@@ -66,6 +69,8 @@ namespace CitiesSkylinesAI
     public static class CsaiScreenshot
     {
         private const int FramesForDetailToLoad = 30;
+        private const int MaxFramesForInfoMode = 180;
+        private const int ExtraFramesAfterInfoMode = 3;
         private const float SquareImage = 1f;
         private const float AutomaticAspect = 0f;
         private const float NearClipPerMetreOfDistance = 0.005f;
@@ -78,20 +83,37 @@ namespace CitiesSkylinesAI
             Camera camera = Camera.main;
             CameraPose original = CameraPose.Of(controller, camera);
             TerrainManager terrain = Singleton<TerrainManager>.instance;
+            InfoManager info = Singleton<InfoManager>.instance;
             bool zonesWereShown = terrain.RenderZones;
-            InfoViewChoice originalInfoView = InfoViewChoice.Current();
+            InfoManager.InfoMode originalMode = info.NextMode;
+            InfoManager.SubInfoMode originalSubMode = info.NextSubMode;
+            UITabstrip employmentTabs = view.InfoMode == InfoManager.InfoMode.Employment ? EmploymentTabstrip() : null;
+            int originalEmploymentTab = employmentTabs != null ? employmentTabs.selectedIndex : -1;
             Singleton<RenderManager>.instance.RequiredAspect = SquareImage;
             try
             {
                 controller.enabled = false;
-                terrain.RenderZones = view.Overlay == LookOverlay.Zones;
-                InfoViewChoice.For(view.Overlay).Apply();
+                terrain.RenderZones = view.RenderZones;
+                if (employmentTabs != null)
+                    employmentTabs.selectedIndex = (int)view.InfoSubMode;
+                info.SetCurrentMode(view.InfoMode, view.InfoSubMode);
                 original.SwitchOffBlurAndHaze();
-                for (int frame = 0; frame < FramesForDetailToLoad; frame++)
+
+                int frame = 0;
+                while (frame < FramesForDetailToLoad || (!InfoModeReady(info, view) && frame < MaxFramesForInfoMode))
+                {
+                    if (employmentTabs != null && employmentTabs.selectedIndex != (int)view.InfoSubMode)
+                        employmentTabs.selectedIndex = (int)view.InfoSubMode;
+                    Hold(camera, view);
+                    yield return new WaitForEndOfFrame();
+                    frame++;
+                }
+                for (int extra = 0; extra < ExtraFramesAfterInfoMode; extra++)
                 {
                     Hold(camera, view);
                     yield return new WaitForEndOfFrame();
                 }
+
                 yield return null;
                 Hold(camera, view);
                 using (FrameTarget target = new FrameTarget(camera, pixels))
@@ -104,9 +126,26 @@ namespace CitiesSkylinesAI
             {
                 Singleton<RenderManager>.instance.RequiredAspect = AutomaticAspect;
                 terrain.RenderZones = zonesWereShown;
-                originalInfoView.Apply();
+                if (employmentTabs != null && originalEmploymentTab >= 0)
+                    employmentTabs.selectedIndex = originalEmploymentTab;
+                info.SetCurrentMode(originalMode, originalSubMode);
                 original.RestoreTo(controller, camera);
             }
+        }
+
+        private static bool InfoModeReady(InfoManager info, CameraView view)
+        {
+            if (info.CurrentMode != view.InfoMode || info.CurrentSubMode != view.InfoSubMode)
+                return false;
+            if (Singleton<CoverageManager>.exists && Singleton<CoverageManager>.instance.WaitingForIt())
+                return false;
+            return true;
+        }
+
+        private static UITabstrip EmploymentTabstrip()
+        {
+            EmploymentInfoViewPanel panel = UIView.library?.Get<EmploymentInfoViewPanel>("EmploymentInfoViewPanel");
+            return panel?.Find<UITabstrip>("Tabstrip");
         }
 
         private static void Hold(Camera camera, CameraView view)

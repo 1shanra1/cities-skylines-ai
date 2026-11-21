@@ -128,14 +128,28 @@ namespace CitiesSkylinesAI
             });
         }
 
-        public static string Look(CameraView view, int pixels, string path)
+        public static string Look(CameraView view, int pixels, string path, string overlayName, string tabName)
         {
             if (view.Width <= 0)
                 return CsaiJson.Error("width must be greater than 0");
             if (view.Tilt <= 0 || view.Tilt > 90)
                 return CsaiJson.Error("tilt must be above 0 and at most 90 degrees");
+            string viewTitle = "";
+            string tabTitle = "";
+            if (string.Equals(overlayName, "zones", StringComparison.OrdinalIgnoreCase))
+            {
+                view.RenderZones = true;
+            }
+            else if (!string.IsNullOrEmpty(overlayName) && !string.Equals(overlayName, "plain", StringComparison.OrdinalIgnoreCase))
+            {
+                ResolvedInfoView resolved = CsaiSimulationThread.Run(() => CsaiInfoViews.Resolve(overlayName, tabName));
+                view.InfoMode = resolved.View.Mode;
+                view.InfoSubMode = resolved.SubMode;
+                viewTitle = resolved.View.Title();
+                tabTitle = resolved.TabTitle;
+            }
             CsaiMainThread.RunOverFrames(CsaiScreenshot.Capture(view, pixels, path));
-            return CsaiJson.Ok("path", path, "pixels", pixels);
+            return CsaiJson.Ok("path", path, "pixels", pixels, "view_title", viewTitle, "tab_title", tabTitle);
         }
 
         public static string Problems()
@@ -143,14 +157,36 @@ namespace CitiesSkylinesAI
             return CsaiSimulationThread.Run(() => CsaiJson.Ok("problems", CsaiProblems.All()));
         }
 
-        public static string Electricity()
+        public static string InfoViews()
         {
-            return CsaiSimulationThread.Run(() => CsaiJson.Ok("lines", CsaiInfoViews.ElectricityPanel()));
+            return CsaiSimulationThread.Run(() => CsaiJson.Ok("views", CsaiInfoViews.ListRows()));
         }
 
-        public static string Water()
+        public static string InfoView(string name, bool includeGuide)
         {
-            return CsaiSimulationThread.Run(() => CsaiJson.Ok("lines", CsaiInfoViews.WaterPanel()));
+            return CsaiSimulationThread.Run(() =>
+            {
+                ResolvedInfoView resolved = CsaiInfoViews.Resolve(name);
+                return CsaiJson.Ok(
+                    "slug", resolved.View.Slug,
+                    "title", resolved.View.Title(),
+                    "has_stats", resolved.View.HasStats,
+                    "lines", CsaiInfoViews.PanelLines(resolved),
+                    "guide", includeGuide ? CsaiInfoViews.GuideText(resolved.View.Mode) : "");
+            });
+        }
+
+        public static string InfoViewLegend(string viewName, string tabName)
+        {
+            return CsaiSimulationThread.Run(() =>
+            {
+                ResolvedInfoView resolved = CsaiInfoViews.Resolve(viewName, tabName);
+                return CsaiJson.Ok(
+                    "slug", resolved.View.Slug,
+                    "title", resolved.View.Title(),
+                    "tab", resolved.TabTitle,
+                    "legend", CsaiInfoViews.LegendRows(resolved));
+            });
         }
 
         public static string Demand()
@@ -176,11 +212,6 @@ namespace CitiesSkylinesAI
         public static string Loan(bool take, string bankOrSlot)
         {
             return CsaiSimulationThread.Run(() => take ? CsaiEconomy.TakeLoan(bankOrSlot) : CsaiEconomy.RepayLoan(bankOrSlot));
-        }
-
-        public static string InfoViewLegend(LookOverlay overlay)
-        {
-            return CsaiSimulationThread.Run(() => CsaiJson.Ok("legend", CsaiInfoViews.Legend(overlay)));
         }
 
         public static string ZoneTypes()

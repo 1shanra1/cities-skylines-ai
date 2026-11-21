@@ -170,19 +170,91 @@ def draw_tiles(image_path: Path, tiles: list[Tile]) -> None:
     overlay.save()
 
 
-def append_legend(image_path: Path, entries: list[tuple[str, tuple[int, int, int]]]) -> tuple[int, int]:
+@dataclass(frozen=True)
+class LegendSwatch:
+    label: str
+    colour: tuple[int, int, int]
+
+
+@dataclass(frozen=True)
+class LegendGradient:
+    label: str
+    low: str
+    high: str
+    colours: tuple[tuple[int, int, int], ...]
+    steps: int = 0
+
+
+LegendEntry = LegendSwatch | LegendGradient
+
+
+def append_legend(image_path: Path, entries: list[LegendEntry]) -> tuple[int, int]:
     picture = Image.open(image_path).convert("RGB")
+    if not entries:
+        return picture.size
     font = ImageFont.load_default(size=max(12, round(picture.width * TEXT_SIZE_PER_PIXEL)))
     line_height = round(font.size * LEGEND_LINE_PER_TEXT)
     strip = Image.new("RGB", (picture.width, line_height * len(entries) + line_height // 2), LABEL_BACKING[:3])
     pen = ImageDraw.Draw(strip)
-    for row, (text, colour) in enumerate(entries):
+    for row, entry in enumerate(entries):
         top = line_height // 4 + row * line_height
-        swatch = font.size
-        pen.rectangle((swatch, top + (line_height - swatch) // 2, swatch * 2, top + (line_height + swatch) // 2), fill=colour)
-        pen.text((swatch * 3, top + line_height // 2), text, font=font, anchor="lm", fill=LABEL_TEXT)
+        mid = top + line_height // 2
+        if isinstance(entry, LegendSwatch):
+            swatch = font.size
+            pen.rectangle((swatch, mid - swatch // 2, swatch * 2, mid + swatch // 2), fill=entry.colour, outline=(180, 180, 180))
+            pen.text((swatch * 3, mid), entry.label, font=font, anchor="lm", fill=LABEL_TEXT)
+        else:
+            draw_gradient_row(pen, font, entry, font.size, mid)
     combined = Image.new("RGB", (picture.width, picture.height + strip.height))
     combined.paste(picture, (0, 0))
     combined.paste(strip, (0, picture.height))
     combined.save(image_path)
     return combined.size
+
+
+def draw_gradient_row(pen: ImageDraw.ImageDraw, font: ImageFont.FreeTypeFont, entry: LegendGradient, x: int, mid: int) -> None:
+    gap = font.size // 2
+    if entry.label:
+        pen.text((x, mid), f"{entry.label}:", font=font, anchor="lm", fill=LABEL_TEXT)
+        x = round(pen.textbbox((x, mid), f"{entry.label}:", font=font, anchor="lm")[2]) + gap * 2
+    if entry.low:
+        pen.text((x, mid), entry.low, font=font, anchor="lm", fill=LABEL_TEXT)
+        x = round(pen.textbbox((x, mid), entry.low, font=font, anchor="lm")[2]) + gap
+    bar_width = font.size * 10
+    bar_top = mid - font.size // 2
+    bar_bottom = mid + font.size // 2
+    draw_gradient_bar(pen, x, bar_top, bar_width, bar_bottom, entry.colours, entry.steps)
+    x += bar_width + gap
+    if entry.high:
+        pen.text((x, mid), entry.high, font=font, anchor="lm", fill=LABEL_TEXT)
+
+
+def draw_gradient_bar(
+    pen: ImageDraw.ImageDraw,
+    left: int,
+    top: int,
+    width: int,
+    bottom: int,
+    colours: tuple[tuple[int, int, int], ...],
+    steps: int,
+) -> None:
+    if steps > 1:
+        for index in range(steps):
+            x0 = left + round(width * index / steps)
+            x1 = left + round(width * (index + 1) / steps)
+            pen.rectangle((x0, top, x1, bottom), fill=sample_gradient(colours, index / (steps - 1)))
+    else:
+        for offset in range(width):
+            t = offset / max(1, width - 1)
+            pen.line([(left + offset, top), (left + offset, bottom)], fill=sample_gradient(colours, t))
+    pen.rectangle((left, top, left + width, bottom), outline=(255, 255, 255))
+
+
+def sample_gradient(colours: tuple[tuple[int, int, int], ...], t: float) -> tuple[int, int, int]:
+    if len(colours) == 1:
+        return colours[0]
+    scaled = max(0.0, min(1.0, t)) * (len(colours) - 1)
+    index = min(int(scaled), len(colours) - 2)
+    frac = scaled - index
+    a, b = colours[index], colours[index + 1]
+    return tuple(round(a[channel] + (b[channel] - a[channel]) * frac) for channel in range(3))

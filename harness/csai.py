@@ -9,7 +9,18 @@ from build_menu import BuildingType, details, front_heading, game_rotation, pars
 from cli import FACING_POSITIVE_Z, STRAIGHT_DOWN, parse_arguments
 from collisions import collision_lines
 from economy import format_cents, format_economy, format_signed_whole
-from map_grid import TILE_METRES, GroundArea, append_legend, buildable_area, draw_grid, draw_tiles, tiles_from
+from map_grid import (
+    TILE_METRES,
+    GroundArea,
+    LegendEntry,
+    LegendGradient,
+    LegendSwatch,
+    append_legend,
+    buildable_area,
+    draw_grid,
+    draw_tiles,
+    tiles_from,
+)
 from network_lines import CONTINUES_OUTSIDE, Line, NetworkGraph, parse_junctions, parse_segments
 from problems import STATE_FOLDER_VARIABLE, changes, full_list, last_reported, parse_problems, remember
 from zone_blocks import LETTER_BY_ZONE_CODE, NO_CELL, UNZONED, UNZONED_CODE, ZoneBlock, heading, parse_blocks, snapped_far_corner
@@ -26,9 +37,6 @@ SCREENSHOT_REPLY_TIMEOUT_SECONDS = 40
 BAILOUT_FILE = "bailout.json"
 PLAIN = "plain"
 ZONES = "zones"
-ELECTRICITY = "electricity"
-WATER = "water"
-INFO_VIEW_TOOLS = {ELECTRICITY: "power line", WATER: "water pipe"}
 
 
 class GameError(Exception):
@@ -205,15 +213,17 @@ def network_end(label: str, x: float, z: float, description: str, requested: lis
     return line + "."
 
 
-def capture(image: Path, area: GroundArea, rotation: float, tilt: float, pixels: int, overlay: str = PLAIN) -> None:
-    send("look", area.centre_x, area.centre_z, area.width, rotation, tilt, pixels, image, overlay,
-         reply_timeout=SCREENSHOT_REPLY_TIMEOUT_SECONDS)
+def capture(image: Path, area: GroundArea, rotation: float, tilt: float, pixels: int, overlay: str = PLAIN, tab: str = "") -> dict:
+    return send("look", area.centre_x, area.centre_z, area.width, rotation, tilt, pixels, image, overlay, tab,
+                reply_timeout=SCREENSHOT_REPLY_TIMEOUT_SECONDS)
 
 
 def look(arguments: argparse.Namespace) -> str:
     image = arguments.out.resolve()
     area = GroundArea(*arguments.centre, arguments.width)
-    capture(image, area, rotation=arguments.rotation, tilt=arguments.tilt, pixels=arguments.pixels, overlay=overlay_of(arguments))
+    overlay = overlay_of(arguments)
+    tab = arguments.tab or ""
+    answer = capture(image, area, rotation=arguments.rotation, tilt=arguments.tilt, pixels=arguments.pixels, overlay=overlay, tab=tab)
     lines = [f"Saved {image} ({arguments.pixels} × {arguments.pixels} pixels)."]
     if arguments.tilt == STRAIGHT_DOWN and arguments.rotation == FACING_POSITIVE_Z:
         lines.append(f"It looks straight down on x {area.min_x:.0f} to {area.max_x:.0f} and z {area.min_z:.0f} to {area.max_z:.0f}. Up in the image is +z and right is +x.")
@@ -228,35 +238,47 @@ def look(arguments: argparse.Namespace) -> str:
         lines[0] = f"Saved {image} ({width} × {height} pixels)."
         lines.append(f"It shows the zone grid the way the game draws it while the zoning tool is open. "
                      f"A strip below the map, {height - arguments.pixels} pixels high, shows the colour of each unlocked zone type; unzoned cells have grid lines only.")
-    view = overlay_of(arguments)
-    if view in INFO_VIEW_TOOLS:
-        width, height = append_legend(image, info_view_colours(view))
-        lines[0] = f"Saved {image} ({width} × {height} pixels)."
-        lines.append(f"It shows the game's {view} view, the one the game opens while the {INFO_VIEW_TOOLS[view]} tool is selected. "
-                     f"A strip below the map, {height - arguments.pixels} pixels high, shows the view's legend.")
+    elif arguments.view:
+        legend = info_view_legend(arguments.view, tab)
+        label = answer["view_title"] + (f" ({answer['tab_title']})" if answer.get("tab_title") else "")
+        if legend:
+            width, height = append_legend(image, legend)
+            lines[0] = f"Saved {image} ({width} × {height} pixels)."
+            lines.append(f"It shows the game's {label} info view. "
+                         f"A strip below the map, {height - arguments.pixels} pixels high, shows the view's legend.")
+        else:
+            lines.append(f"It shows the game's {label} info view.")
     return "\n".join(lines)
 
 
 def overlay_of(arguments: argparse.Namespace) -> str:
     if arguments.zones:
         return ZONES
-    if arguments.electricity:
-        return ELECTRICITY
-    return WATER if arguments.water else PLAIN
+    return arguments.view or PLAIN
 
 
-def info_view_colours(view: str) -> list[tuple[str, tuple[int, int, int]]]:
-    rows = [row.split(FIELD_SEPARATOR) for row in send("info_view_legend", view)["legend"]]
-    return [(f"{group}: {entry}", rgb(colour)) for group, entry, colour in rows]
+def info_view_legend(view: str, tab: str = "") -> list[LegendEntry]:
+    entries: list[LegendEntry] = []
+    for row in send("info_view_legend", view, tab)["legend"]:
+        parts = row.split(FIELD_SEPARATOR)
+        if parts[0] == "swatch":
+            _, group, label, colour = parts
+            text = f"{group}: {label}" if group else label
+            entries.append(LegendSwatch(text, rgb(colour)))
+        elif parts[0] == "gradient":
+            _, group, low, high, hexes, steps = parts
+            colours = tuple(rgb(hex_colour) for hex_colour in hexes.split(","))
+            entries.append(LegendGradient(group, low, high, colours, int(steps)))
+    return entries
 
 
 def rgb(colour: str) -> tuple[int, int, int]:
     return tuple(int(colour[i:i + 2], 16) for i in (0, 2, 4))
 
 
-def zone_colours() -> list[tuple[str, tuple[int, int, int]]]:
+def zone_colours() -> list[LegendEntry]:
     rows = [row.split(FIELD_SEPARATOR) for row in send("zone_types")["types"]]
-    return [(title, rgb(colour))
+    return [LegendSwatch(title, rgb(colour))
             for code, title, is_unlocked, *_, colour in rows if is_unlocked == "1" and code != UNZONED_CODE]
 
 
@@ -373,12 +395,35 @@ def problems(arguments: argparse.Namespace) -> str:
     return "\n".join(full_list(found))
 
 
-def electricity(arguments: argparse.Namespace) -> str:
-    return "\n".join(send("electricity")["lines"])
+def info(arguments: argparse.Namespace) -> str:
+    if not arguments.view:
+        rows = [row.split(FIELD_SEPARATOR) for row in send("info_views")["views"]]
+        unlocked = [[slug, title, "stats + overlay" if has_stats == "1" else "overlay only", tabs or "-"]
+                    for slug, title, is_unlocked, has_stats, tabs, _ in rows if is_unlocked == "1"]
+        locked = [[slug, title, unlock_text]
+                  for slug, title, is_unlocked, _, _, unlock_text in rows if is_unlocked == "0"]
+        lines = []
+        if unlocked:
+            lines += ["unlocked", *table(["view", "title", "mode", "tabs"], unlocked)]
+        if locked:
+            if lines:
+                lines.append("")
+            lines += ["locked", *table(["view", "title", "unlocks when"], locked)]
+        lines += ["", "Use csai info VIEW [--guide] for panel stats (and the game's advisor note), or csai look --view VIEW [--tab TAB] for the map overlay."]
+        return "\n".join(lines)
 
-
-def water(arguments: argparse.Namespace) -> str:
-    return "\n".join(send("water")["lines"])
+    answer = send("info_view", arguments.view, "guide" if arguments.guide else "")
+    if answer["has_stats"]:
+        lines = list(answer["lines"])
+    else:
+        lines = [
+            answer["title"],
+            f"This info view has no summary numbers on its panel. Use csai look --view {answer['slug']} to inspect it visually.",
+        ]
+    if arguments.guide:
+        guide = answer.get("guide", "")
+        lines += ["", "Guide:", guide] if guide else ["", "No in-game guide text is available for this view."]
+    return "\n".join(lines)
 
 
 def demand(arguments: argparse.Namespace) -> str:
@@ -614,8 +659,7 @@ COMMANDS = {
     "find": find,
     "zones": zones,
     "problems": problems,
-    "electricity": electricity,
-    "water": water,
+    "info": info,
     "demand": demand,
     "economy": economy,
     "advance_time": advance_time,

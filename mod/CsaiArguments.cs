@@ -20,6 +20,11 @@ namespace CitiesSkylinesAI
             return _words[position];
         }
 
+        public string OptionalText(int position)
+        {
+            return position < _words.Length ? _words[position] : "";
+        }
+
         public float Number(int position)
         {
             string text = Text(position);
