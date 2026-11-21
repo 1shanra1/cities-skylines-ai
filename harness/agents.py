@@ -1,18 +1,13 @@
 import json
-import os
-import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-AGENT_CONFIG = Path.home() / ".agent-config"
-PASSED_THROUGH = ("HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "TERM", "PATH")
+from sandbox import CONTAINER_HOME, Mount, container_command
+
+AGENT_CONFIG = Path.home() / ".agent-config" / "linux"
 PREVIEW_CHARACTERS = 160
-
-
-def minimal_environment() -> dict[str, str]:
-    return {name: os.environ[name] for name in PASSED_THROUGH if name in os.environ}
 
 
 def shorten(text: str) -> str:
@@ -32,10 +27,16 @@ class AgentRun:
 class AgentCli(Protocol):
     name: str
     model: str
+    config_folder: Path
+    container_config_path: Path
 
     def command(self, run: AgentRun) -> list[str]: ...
 
     def environment(self) -> dict[str, str]: ...
+
+    def login_command(self) -> list[str]: ...
+
+    def login_environment(self) -> dict[str, str]: ...
 
     def missing_setup(self) -> str | None: ...
 
@@ -48,8 +49,7 @@ class ClaudeCode:
     name = "claude-code"
     model = "claude-opus-5-5"
     config_folder = AGENT_CONFIG / "claude-code"
-    game_commands = "Bash(csai *)"
-    workspace_files = ("Read(./**)", "Edit(./**)")
+    container_config_path = CONTAINER_HOME / ".claude"
     built_in_tools = "Bash,Read,Write,Edit"
     web_tools = ("WebSearch", "WebFetch")
     no_mcp_servers = '{"mcpServers": {}}'
@@ -68,9 +68,8 @@ class ClaudeCode:
             "--append-system-prompt", run.system_prompt,
             "--output-format", "stream-json", "--verbose",
             *self.turn_limit(run),
-            "--permission-mode", "dontAsk",
+            "--permission-mode", "bypassPermissions",
             "--tools", self.built_in_tools,
-            "--allowedTools", self.game_commands, *self.workspace_files,
             "--disallowedTools", *self.web_tools,
             "--strict-mcp-config", "--mcp-config", self.no_mcp_servers,
             "--disable-slash-commands",
@@ -82,7 +81,13 @@ class ClaudeCode:
         return [] if run.max_turns is None else ["--max-turns", str(run.max_turns)]
 
     def environment(self) -> dict[str, str]:
-        return {"CLAUDE_CONFIG_DIR": str(self.config_folder)} | self.account_sync_off
+        return {"CLAUDE_CONFIG_DIR": str(self.container_config_path)} | self.account_sync_off
+
+    def login_command(self) -> list[str]:
+        return ["claude", "auth", "login"]
+
+    def login_environment(self) -> dict[str, str]:
+        return {}
 
     def exposures(self, first_event: dict) -> list[str]:
         if first_event.get("subtype") != "init":
@@ -99,12 +104,22 @@ class ClaudeCode:
         return found
 
     def missing_setup(self) -> str | None:
-        status = subprocess.run(["claude", "auth", "status", "--json"], env=minimal_environment() | self.environment(),
-                                capture_output=True, text=True)
-        if status.returncode == 0 and json.loads(status.stdout).get("loggedIn"):
+        self.config_folder.mkdir(parents=True, exist_ok=True)
+        check = container_command(
+            ["claude", "auth", "status", "--json"],
+            workdir=CONTAINER_HOME,
+            mounts=[Mount(self.config_folder, self.container_config_path)],
+            environment=self.environment(),
+        )
+        status = subprocess.run(check, capture_output=True, text=True)
+        try:
+            logged_in = status.returncode == 0 and json.loads(status.stdout).get("loggedIn")
+        except json.JSONDecodeError:
+            logged_in = False
+        if logged_in:
             return None
-        return ("its eval-only config folder isn't logged in. Log in once with your subscription:\n"
-                f'  CLAUDE_CONFIG_DIR="{self.config_folder}" claude auth login')
+        return ("its Linux eval config isn't logged in yet. Sign in once:\n"
+                f"  uv run harness/sandbox.py login {self.name}")
 
     def progress_lines(self, event: dict) -> list[str]:
         lines = []
@@ -127,7 +142,8 @@ class ClaudeCode:
 class Antigravity:
     name = "agy"
     model = "gemini-4-neon-high"
-    home_folder = AGENT_CONFIG / "agy"
+    config_folder = AGENT_CONFIG / "agy"
+    container_config_path = CONTAINER_HOME
 
     def __init__(self) -> None:
         self._notes: dict[int, str] = {}
@@ -143,7 +159,13 @@ class Antigravity:
         ]
 
     def environment(self) -> dict[str, str]:
-        return {"HOME": str(self.home_folder)}
+        return {"HOME": str(self.container_config_path)}
+
+    def login_command(self) -> list[str]:
+        return ["agy"]
+
+    def login_environment(self) -> dict[str, str]:
+        return {"SSH_CONNECTION": "1"}
 
     def exposures(self, first_event: dict) -> list[str]:
         if first_event.get("event") != "init":
@@ -153,18 +175,18 @@ class Antigravity:
         return [f"MCP tools: {mcp_tools}"] if mcp_tools else []
 
     def missing_setup(self) -> str | None:
-        if shutil.which("agy") is None:
-            return "agy CLI isn't installed or on PATH."
-        sign_in = f'HOME="{self.home_folder}" agy'
-        if not self.home_folder.exists():
-            return ("its eval-only home folder isn't set up yet. Create it and sign in once:\n"
-                    f'  mkdir -p "{self.home_folder}" && {sign_in}')
-        status = subprocess.run(["agy", "models"], env=minimal_environment() | self.environment(),
-                                capture_output=True, text=True)
+        self.config_folder.mkdir(parents=True, exist_ok=True)
+        check = container_command(
+            ["agy", "models"],
+            workdir=CONTAINER_HOME,
+            mounts=[Mount(self.config_folder, self.container_config_path)],
+            environment=self.environment(),
+        )
+        status = subprocess.run(check, capture_output=True, text=True)
         if status.returncode == 0:
             return None
-        return ("its eval-only home folder isn't logged in. Sign in once:\n"
-                f"  {sign_in}")
+        return ("its Linux eval config isn't logged in yet. Sign in once:\n"
+                f"  uv run harness/sandbox.py login {self.name}")
 
     def progress_lines(self, event: dict) -> list[str]:
         kind = event.get("event")

@@ -25,7 +25,10 @@ from network_lines import CONTINUES_OUTSIDE, Line, NetworkGraph, parse_junctions
 from problems import STATE_FOLDER_VARIABLE, changes, full_list, last_reported, parse_problems, remember
 from zone_blocks import LETTER_BY_ZONE_CODE, NO_CELL, UNZONED, UNZONED_CODE, ZoneBlock, heading, parse_blocks, snapped_far_corner
 
-MOD_ADDRESS = ("127.0.0.1", 47800)
+MOD_HOST_VARIABLE = "CSAI_HOST"
+MOD_PORT_VARIABLE = "CSAI_PORT"
+DEFAULT_MOD_HOST = "127.0.0.1"
+DEFAULT_MOD_PORT = 47800
 CONNECT_TIMEOUT_SECONDS = 10
 QUICK_REPLY_TIMEOUT_SECONDS = 10
 WAIT_UNTIL_THE_MOD_ANSWERS = None
@@ -45,10 +48,17 @@ class GameError(Exception):
         self.details = details or {}
 
 
+def mod_address() -> tuple[str, int]:
+    return (
+        os.environ.get(MOD_HOST_VARIABLE, DEFAULT_MOD_HOST),
+        int(os.environ.get(MOD_PORT_VARIABLE, DEFAULT_MOD_PORT)),
+    )
+
+
 def send(*fields, reply_timeout: float | None = QUICK_REPLY_TIMEOUT_SECONDS) -> dict:
     request = FIELD_SEPARATOR.join(str(field) for field in fields)
     try:
-        with socket.create_connection(MOD_ADDRESS, timeout=CONNECT_TIMEOUT_SECONDS) as connection:
+        with socket.create_connection(mod_address(), timeout=CONNECT_TIMEOUT_SECONDS) as connection:
             connection.settimeout(reply_timeout)
             connection.sendall(f"{request}\n".encode())
             reply = read_line(connection)

@@ -1,0 +1,45 @@
+FROM python:3.12-slim-bookworm
+
+ARG AGENT_UID=501
+ARG AGENT_GID=20
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    PYTHONUTF8=1 \
+    SHELL=/bin/bash \
+    DISABLE_AUTOUPDATER=1 \
+    AGY_CLI_DISABLE_AUTO_UPDATE=true \
+    PATH="/opt/agent-tools/.local/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    bash \
+    ca-certificates \
+    curl \
+    git \
+    gzip \
+    jq \
+    ripgrep \
+    tar \
+    && rm -rf /var/lib/apt/lists/*
+
+# Dedicated venv for the csai client (pinned Pillow wheel matches uv.lock for visual parity)
+RUN python3 -m venv /opt/csai-venv \
+    && /opt/csai-venv/bin/pip install --no-cache-dir pillow==13.0.0
+
+RUN printf '#!/bin/sh\nexec /opt/csai-venv/bin/python /opt/csai/csai.py "$@"\n' > /usr/local/bin/csai \
+    && chmod 0755 /usr/local/bin/csai
+
+# Install native Linux ARM64 agent CLIs outside /home/agent so mounted auth folders never hide them
+RUN mkdir -p /opt/agent-tools \
+    && HOME=/opt/agent-tools bash -c 'curl -fsSL https://claude.ai/install.sh | bash' \
+    && HOME=/opt/agent-tools bash -c 'curl -fsSL https://antigravity.google/cli/install.sh | bash' \
+    && HOME=/opt/agent-tools sh -c 'curl -fsSL https://chatgpt.com/codex/install.sh | sh' \
+    && chmod -R a+rX /opt/agent-tools
+
+# Non-root user matching host UID/GID (required for Claude bypassPermissions and clean VirtioFS ownership)
+RUN (getent group "${AGENT_GID}" >/dev/null || groupadd -g "${AGENT_GID}" agent) \
+    && useradd -m -u "${AGENT_UID}" -g "${AGENT_GID}" -s /bin/bash agent
+
+USER agent
+WORKDIR /home/agent
