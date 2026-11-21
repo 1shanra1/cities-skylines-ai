@@ -148,8 +148,7 @@ class Antigravity:
     def exposures(self, first_event: dict) -> list[str]:
         if first_event.get("event") != "init":
             return ["the first event wasn't Antigravity's init event, so nothing could be checked"]
-        init = first_event.get("init") if isinstance(first_event.get("init"), dict) else first_event
-        tools = init.get("tools") or []
+        tools = (first_event.get("init") or {}).get("tools") or []
         mcp_tools = [tool for tool in tools if isinstance(tool, str) and tool.startswith("mcp_")]
         return [f"MCP tools: {mcp_tools}"] if mcp_tools else []
 
@@ -170,11 +169,9 @@ class Antigravity:
     def progress_lines(self, event: dict) -> list[str]:
         kind = event.get("event")
         if kind == "step_update":
-            update = event.get("step_update") if isinstance(event.get("step_update"), dict) else event
-            return self._step_lines(update)
+            return self._step_lines(event["step_update"])
         if kind == "result":
-            payload = event.get("result") if isinstance(event.get("result"), dict) else event
-            return [self._result_line(payload)]
+            return [self._result_line(event["result"])]
         return []
 
     def _step_lines(self, update: dict) -> list[str]:
@@ -185,28 +182,23 @@ class Antigravity:
             if delta := update.get("text_delta"):
                 self._notes[index] = self._notes.get(index, "") + delta
             if done:
-                buffered = self._notes.pop(index, "")
-                text = update.get("text") or buffered
+                text = self._notes.pop(index, "")
                 return [f"  says: {shorten(text)}"] if text.strip() else []
         if step_type == "tool" and done:
             return self._tool_lines(update)
         return []
 
     def _tool_lines(self, update: dict) -> list[str]:
-        info = update.get("tool_info") if isinstance(update.get("tool_info"), dict) else {}
-        tool_name = update.get("tool_name") or info.get("name") or info.get("tool_name") or "tool"
-        args = info.get("parameters") or info.get("call") or {}
-        if isinstance(args, dict):
-            summary = (args.get("CommandLine") or args.get("command") or args.get("Path")
-                       or args.get("file_path") or args.get("AbsolutePath") or json.dumps(args))
-        else:
-            summary = str(args)
+        info = update.get("tool_info") or {}
+        tool_name = update["tool_name"]
+        params = info.get("parameters") or {}
+        summary = params.get("CommandLine") or params.get("Path") or json.dumps(params)
         lines = [f"  runs: {shorten(f'{tool_name} {summary}')}"]
-        result = info.get("error") or info.get("output") or info.get("result")
-        if isinstance(result, dict):
-            result = result.get("error") or result.get("output") or result.get("stdout") or json.dumps(result)
-        if result is not None and str(result).strip():
-            lines.append(f"  gets: {shorten(str(result))}")
+        error = info.get("error")
+        error_text = error.get("message", "") if isinstance(error, dict) else (str(error) if error else "")
+        output = error_text or info.get("output") or ""
+        if output.strip():
+            lines.append(f"  gets: {shorten(output)}")
         return lines
 
     def _result_line(self, payload: dict) -> str:

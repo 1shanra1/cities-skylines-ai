@@ -37,12 +37,8 @@ COMMAND_CATEGORIES = {
 }
 BUILDING_CATEGORIES = ("road", "zone", "building")
 CATEGORY_PRIORITY = ("time", "look", "check", "learn")
-AGY_SHELL_TOOLS = {"run_command", "bash", "shell"}
-AGY_FILE_TOOLS = {
-    "read_file": "Read", "view_file": "Read",
-    "write_file": "Write", "write_to_file": "Write",
-    "edit_file": "Edit", "replace_file_content": "Edit", "multi_replace_file_content": "Edit",
-}
+AGY_FILE_TOOLS = {"read_file": "Read", "write_file": "Write", "edit_file": "Edit"}
+COMMAND_EXIT_CODE = re.compile(r"^Command exited with code (\d+)\.", re.MULTILINE)
 
 
 def run_ids() -> list[str]:
@@ -70,10 +66,7 @@ def parse_run(run_id: str, modified: int) -> dict:
         "images": [],
     }
     events = list(transcript_events(folder / "transcript.jsonl"))
-    is_agy = details.get("agent") == "agy" or any(
-        event.get("event") in ("init", "step_update", "result") for event in events
-    )
-    if is_agy:
+    if details.get("agent") == "agy":
         read_agy_transcript(events, run, folder)
     else:
         read_claude_transcript(events, run)
@@ -111,85 +104,69 @@ def mark_report(run: dict, report: str | None) -> None:
 
 
 def read_agy_transcript(events: list[dict], run: dict, folder: Path) -> None:
-    workspace, first_moment, elapsed_total, last_at, report = "", None, 0.0, 0, None
-    counted_steps, emitted_notes, text_buffers, tool_steps = set(), set(), {}, {}
+    workspace, elapsed_total, last_at, report = "", 0.0, 0, None
+    counted_steps, text_buffers, tool_steps = set(), {}, {}
 
     for event in events:
         kind = event.get("event")
-        payload = agy_payload(event, kind)
-        moment = parse_moment(event.get("timestamp") or payload.get("timestamp"))
-        first_moment = first_moment or moment
-
         if kind == "init":
-            workspace = payload.get("cwd") or ""
-            continue
-        if kind == "result":
-            if payload.get("duration_seconds") is not None:
-                run["duration_seconds"] = round(float(payload["duration_seconds"]))
-            report = payload.get("response") or payload.get("result")
-            continue
-        if kind != "step_update":
-            continue
-
-        step_index = payload.get("step_index")
-        state = payload.get("state")
-        if moment is not None and first_moment is not None:
-            at = round((moment - first_moment).total_seconds())
-        else:
-            if state == "DONE" and step_index not in counted_steps:
+            workspace = event["init"].get("cwd", "")
+        elif kind == "result":
+            result = event["result"]
+            if result.get("duration_seconds") is not None:
+                run["duration_seconds"] = round(float(result["duration_seconds"]))
+            report = result.get("response")
+        elif kind == "step_update":
+            update = event["step_update"]
+            step_index = update["step_index"]
+            done = update.get("state") == "DONE"
+            if done and step_index not in counted_steps:
                 counted_steps.add(step_index)
-                elapsed_total += float(payload.get("duration_seconds") or 0)
+                elapsed_total += float(update.get("duration_seconds") or 0)
             at = round(elapsed_total)
-        last_at = at
+            last_at = at
 
-        step_type = payload.get("step_type")
-        if step_type == "agent_response":
-            if isinstance(payload.get("text_delta"), str) and payload["text_delta"]:
-                text_buffers[step_index] = text_buffers.get(step_index, "") + payload["text_delta"]
-            if isinstance(payload.get("text"), str) and payload["text"]:
-                text_buffers[step_index] = payload["text"]
-            if state == "DONE" and step_index not in emitted_notes:
-                emitted_notes.add(step_index)
-                text = text_buffers.pop(step_index, "")
-                if text.strip():
-                    run["steps"].append({"kind": "note", "at": at, "text": text})
-        elif step_type == "tool":
-            existing = tool_steps.get(step_index)
-            if existing is None:
-                existing = {}
-                tool_steps[step_index] = existing
-                run["steps"].append(existing)
-            prior_images = existing.get("images") or []
-            updated = agy_tool_step(payload, workspace, folder, run, at, state == "DONE", prior_images)
-            existing.clear()
-            existing.update(updated)
+            step_type = update.get("step_type")
+            if step_type == "agent_response":
+                if delta := update.get("text_delta"):
+                    text_buffers[step_index] = text_buffers.get(step_index, "") + delta
+                if done:
+                    text = text_buffers.pop(step_index, "")
+                    if text.strip():
+                        run["steps"].append({"kind": "note", "at": at, "text": text})
+            elif step_type == "tool":
+                existing = tool_steps.get(step_index)
+                if existing is None:
+                    existing = {}
+                    tool_steps[step_index] = existing
+                    run["steps"].append(existing)
+                prior_images = existing.get("images") or []
+                existing.clear()
+                existing.update(agy_tool_step(update, workspace, folder, run, at, done, prior_images))
 
     for text in text_buffers.values():
         if text.strip():
             run["steps"].append({"kind": "note", "at": last_at, "text": text})
 
-    mark_report(run, report)
-    if report and report.strip() and not any(step["kind"] == "report" for step in run["steps"]):
-        final_at = run["duration_seconds"] if run["duration_seconds"] is not None else last_at
-        run["steps"].append({"kind": "report", "at": final_at, "text": report})
-
-
-def agy_payload(event: dict, kind: str | None) -> dict:
-    nested = event.get(kind) if kind else None
-    return nested if isinstance(nested, dict) else event
+    if report and report.strip():
+        notes = [step for step in run["steps"] if step["kind"] == "note"]
+        if notes and report.strip().endswith(notes[-1]["text"].strip()):
+            notes[-1]["kind"] = "report"
+        else:
+            final_at = run["duration_seconds"] if run["duration_seconds"] is not None else last_at
+            run["steps"].append({"kind": "report", "at": final_at, "text": report})
 
 
 def agy_tool_step(
-    payload: dict, workspace: str, folder: Path, run: dict, at: int, done: bool, prior_images: list[str]
+    update: dict, workspace: str, folder: Path, run: dict, at: int, done: bool, prior_images: list[str]
 ) -> dict:
-    info = payload.get("tool_info") if isinstance(payload.get("tool_info"), dict) else {}
-    tool_name = payload.get("tool_name") or info.get("tool_name") or info.get("name") or payload.get("name") or "tool"
-    params = agy_tool_params(info, payload)
-    output, failed = agy_tool_result(info, payload)
+    tool_name = update["tool_name"]
+    info = update.get("tool_info") or {}
+    params = info.get("parameters") or {}
+    output, failed = agy_tool_result(tool_name, info)
 
-    if tool_name in AGY_SHELL_TOOLS:
-        command_text = params.get("CommandLine") or params.get("command") or params.get("cmd") or ""
-        commands = split_commands(str(command_text), workspace)
+    if tool_name == "run_command":
+        commands = split_commands(params.get("CommandLine", ""), workspace)
         return {
             "kind": "command", "commands": commands, "category": command_category(commands),
             "at": at, "output": output, "failed": failed,
@@ -197,17 +174,15 @@ def agy_tool_step(
 
     if tool_name in AGY_FILE_TOOLS:
         action = AGY_FILE_TOOLS[tool_name]
-        raw_path = str(
-            params.get("Path") or params.get("AbsolutePath") or params.get("TargetFile")
-            or params.get("file_path") or params.get("path") or ""
-        )
+        raw_path = params.get("Path", "")
         rel_name = workspace_relative(raw_path, workspace, folder, run["id"])
         images = list(prior_images)
         if action == "Read" and not images and done:
             images = attach_workspace_image(rel_name, raw_path, workspace, folder, run)
         return {
             "kind": "file", "action": action, "name": rel_name,
-            "written": agy_written_text(params), "at": at, "output": output, "failed": failed, "images": images,
+            "written": params.get("Content") or params.get("Replacement"),
+            "at": at, "output": output, "failed": failed, "images": images,
         }
 
     return {
@@ -216,58 +191,15 @@ def agy_tool_step(
     }
 
 
-def agy_tool_params(info: dict, payload: dict) -> dict:
-    raw = (
-        info.get("parameters") or info.get("call") or info.get("args")
-        or info.get("arguments") or payload.get("parameters") or {}
-    )
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw)
-        except json.JSONDecodeError:
-            return {}
-    return raw if isinstance(raw, dict) else {}
-
-
-def agy_tool_result(info: dict, payload: dict) -> tuple[str, bool]:
-    raw_result = info.get("result")
-    if raw_result is None:
-        raw_result = info.get("output") if info.get("output") is not None else payload.get("output")
-    error = info.get("error") or payload.get("error")
-    exit_code = info.get("exit_code")
-    output = ""
-
-    if isinstance(raw_result, dict):
-        error = error or raw_result.get("error")
-        if exit_code is None:
-            exit_code = raw_result.get("exit_code")
-        output = str(raw_result.get("output") or raw_result.get("stdout") or raw_result.get("content") or "")
-        stderr = str(raw_result.get("stderr") or "")
-        if stderr and stderr not in output:
-            output = f"{output}\n{stderr}".strip() if output else stderr
-    elif raw_result is not None:
-        output = str(raw_result)
-
-    if isinstance(error, dict):
-        error_text = str(error.get("message") or json.dumps(error))
-    else:
-        error_text = str(error) if error else ""
-
-    failed = bool(error_text) or bool(payload.get("is_error")) or bool(info.get("is_error")) or (exit_code not in (None, 0))
+def agy_tool_result(tool_name: str, info: dict) -> tuple[str, bool]:
+    output = info.get("output") or ""
+    error = info.get("error")
+    error_text = error.get("message", "") if isinstance(error, dict) else (str(error) if error else "")
+    exit_match = COMMAND_EXIT_CODE.search(output) if tool_name == "run_command" else None
+    failed = bool(error_text) or (exit_match is not None and int(exit_match.group(1)) != 0)
     if error_text and error_text not in output:
         output = f"{output}\n{error_text}".strip() if output else error_text
     return output, failed
-
-
-def agy_written_text(params: dict) -> str | None:
-    for key in ("Content", "CodeContent", "content", "Replacement", "ReplacementContent", "new_string"):
-        if isinstance(params.get(key), str):
-            return params[key]
-    chunks = params.get("ReplacementChunks")
-    if isinstance(chunks, list):
-        pieces = [chunk["ReplacementContent"] for chunk in chunks if isinstance(chunk, dict) and isinstance(chunk.get("ReplacementContent"), str)]
-        return "\n---\n".join(pieces) if pieces else None
-    return None
 
 
 def agy_other_command(tool_name: str, params: dict) -> str:
