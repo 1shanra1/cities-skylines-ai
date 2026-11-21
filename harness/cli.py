@@ -87,6 +87,12 @@ def add_action_commands(commands) -> None:
     placing.add_argument("--rotation", type=float, metavar="DEGREES", help="heading the front faces, for buildings you can rotate")
     add_preview_arg(placing, "report cost and problems without building")
 
+    switch = add_command(commands, "switch_building", "turn a service building on or off", SWITCH_BUILDING_GUIDE)
+    switch.add_argument("state", choices=("on", "off"), help="whether to turn the building on or off")
+    switch_target = switch.add_mutually_exclusive_group(required=True)
+    switch_target.add_argument("--building", type=int, metavar="ID", help="service building id to switch")
+    add_point_arg(switch_target, "--at", "ground point on the service building to switch")
+
     demolish = add_command(commands, "bulldoze", "remove one road, pipe, power line, track or building", BULLDOZE_GUIDE)
     target = demolish.add_mutually_exclusive_group(required=True)
     add_point_arg(target, "--at", "ground point to bulldoze at")
@@ -484,3 +490,17 @@ Examples:
   csai inspect --building 124
   csai inspect --at 240 -320
   csai inspect --segment 412"""
+
+
+SWITCH_BUILDING_GUIDE = """\
+Turn one player-placed service building on or off, the same as the On/Off
+checkbox in its info window. Turning a building off drops its weekly upkeep
+to ₡0 and stops it from operating.
+
+Choose the building by id or ground point:
+  --building ID  a specific service building id
+  --at X Z       the service building at that ground point
+
+Examples:
+  csai switch_building off --building 41189
+  csai switch_building on --at 680 680"""

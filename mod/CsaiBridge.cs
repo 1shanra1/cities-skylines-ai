@@ -93,6 +93,12 @@ namespace CitiesSkylinesAI
                 id: arguments.Integer(0)) },
             { "inspect_building", arguments => CsaiCommands.InspectBuilding(
                 id: arguments.Integer(0)) },
+            { "switch_building_id", arguments => CsaiCommands.SwitchBuildingById(
+                id: arguments.Integer(0),
+                turnOn: arguments.Flag(1, "on", "off")) },
+            { "switch_building_at", arguments => CsaiCommands.SwitchBuildingAt(
+                at: arguments.Point(0),
+                turnOn: arguments.Flag(2, "on", "off")) },
         };
 
         private const int PortAttempts = 25;

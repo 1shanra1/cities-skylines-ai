@@ -682,6 +682,31 @@ def nothing_to_inspect(arguments: argparse.Namespace) -> str:
     return f"Nothing to inspect at {where} on the {layer} layer."
 
 
+def switch_building(arguments: argparse.Namespace) -> str:
+    if arguments.at:
+        answer = send("switch_building_at", *arguments.at, arguments.state)
+    else:
+        answer = send("switch_building_id", arguments.building, arguments.state)
+    if not answer["found"]:
+        if arguments.building is not None:
+            raise GameError(f"There is no building {arguments.building}.")
+        raise GameError(f"No building found at {format_point(*arguments.at)}.")
+    target = f"{answer['name']} (building {answer['id']}) at {format_point(answer['x'], answer['z'])}"
+    state_word = "on" if answer["enabled"] else "off"
+    if answer["was_enabled"] == answer["enabled"]:
+        lines = [f"{target} is already turned {state_word}."]
+    else:
+        lines = [f"Turned {target} {state_word}."]
+    if answer["status"]:
+        lines.append(f"Status: {answer['status']}")
+    if answer["upkeep"]:
+        upkeep = answer["upkeep"]
+        lines.append(upkeep if upkeep.lower().startswith("upkeep:") else f"Upkeep: {upkeep}")
+    if not answer["enabled"] and answer["emptying"]:
+        lines.append("Note: this facility is set to empty, so emptying trucks will pause while it is turned off.")
+    return "\n".join(lines)
+
+
 def table(headings: list[str], rows: list[list[str]]) -> list[str]:
     widths = [max(len(cell) for cell in column) for column in zip(headings, *rows)]
     return ["  " + "  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in [headings, *rows]]
@@ -703,6 +728,7 @@ COMMANDS = {
     "build_network": build_network,
     "building_types": building_types,
     "place_building": place_building,
+    "switch_building": switch_building,
     "bulldoze": bulldoze,
     "zone_types": zone_types,
     "zone": zone,
