@@ -58,6 +58,7 @@ namespace CitiesSkylinesAI
                 NetSegment.Flags yieldFlag = isStart ? NetSegment.Flags.YieldStart : NetSegment.Flags.YieldEnd;
                 bool hasStopSign = (seg.m_flags & yieldFlag) != 0;
                 bool legEligible = isJunction && IsLegYieldEligible(info, seg.Info) && hasIncoming;
+                string bearing = DirectionLabel(seg.GetDirection(nodeId));
 
                 legs.Add(string.Join(CsaiBridgeFormat.Separator.ToString(), new[]
                 {
@@ -67,6 +68,7 @@ namespace CitiesSkylinesAI
                     flow,
                     hasStopSign ? "1" : "0",
                     legEligible ? "1" : "0",
+                    bearing,
                 }));
             }
 
@@ -255,12 +257,15 @@ namespace CitiesSkylinesAI
                     networks.UpdateSegmentRenderer(leg.SegmentId, updateGroup: true);
             }
 
+            List<int> affectedJunctions = new List<int>(streetJunctions.Count);
             List<int> signalizedJunctions = new List<int>();
             foreach (ushort junctionId in streetJunctions)
             {
+                affectedJunctions.Add(junctionId);
                 if ((networks.m_nodes.m_buffer[junctionId].m_flags & NetNode.Flags.TrafficLights) != 0)
                     signalizedJunctions.Add(junctionId);
             }
+            affectedJunctions.Sort();
             signalizedJunctions.Sort();
 
             bool isPriority = networks.IsPriorityRoad(segmentId, out _);
@@ -273,6 +278,7 @@ namespace CitiesSkylinesAI
                 "side_legs_total", sideLegs.Count,
                 "side_legs_changed", changedLegs,
                 "junction_count", streetJunctions.Count,
+                "junctions", affectedJunctions.ToArray(),
                 "signalized_junctions", signalizedJunctions.ToArray());
         }
 
@@ -502,6 +508,23 @@ namespace CitiesSkylinesAI
                     count++;
             }
             return count;
+        }
+
+        private static string DirectionLabel(Vector3 outward)
+        {
+            float degrees = (Mathf.Atan2(outward.x, outward.z) * Mathf.Rad2Deg + 360f) % 360f;
+            int sector = Mathf.RoundToInt(degrees / 45f) % 8;
+            switch (sector)
+            {
+                case 0: return "+z";
+                case 1: return "+x/+z";
+                case 2: return "+x";
+                case 3: return "+x/-z";
+                case 4: return "-z";
+                case 5: return "-x/-z";
+                case 6: return "-x";
+                default: return "-x/+z";
+            }
         }
     }
 }

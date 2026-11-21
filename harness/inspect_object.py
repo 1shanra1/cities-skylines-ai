@@ -239,7 +239,8 @@ def format_junction(answer: dict) -> str:
         lines += ["", "Legs:"]
         lights_on = answer["traffic_lights"]
         for row in answer["legs"]:
-            seg_id, street, seg_type, flow, has_stop, eligible = row.split(FIELD_SEPARATOR)
+            seg_id, street, seg_type, flow, has_stop, eligible, *rest = row.split(FIELD_SEPARATOR)
+            bearing = f", toward {rest[0]}" if rest and rest[0] else ""
             flow_label = {
                 "two-way": "two-way, incoming + outgoing",
                 "incoming": "one-way incoming",
@@ -254,7 +255,7 @@ def format_junction(answer: dict) -> str:
                 stop_label = "outgoing only (no stop sign)"
             else:
                 stop_label = "no stop sign"
-            lines.append(f"  segment {seg_id}: {street} ({seg_type}, {flow_label}) — {stop_label}")
+            lines.append(f"  segment {seg_id}: {street} ({seg_type}{bearing}, {flow_label}) — {stop_label}")
 
     lines += ["", *format_problem_lines(answer["problems"])]
     return "\n".join(lines)

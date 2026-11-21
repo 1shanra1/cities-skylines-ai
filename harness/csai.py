@@ -972,15 +972,17 @@ def priority_road(arguments: argparse.Namespace) -> str:
     street = answer["street"]
     changed = answer["side_legs_changed"]
     junctions = answer["junction_count"]
+    junction_ids = answer.get("junctions") or []
     j_noun = "junction" if junctions == 1 else "junctions"
+    j_list = f": {', '.join(str(j) for j in junction_ids)}" if junction_ids else ""
     l_noun = "side-road leg" if changed == 1 else "side-road legs"
     if answer["was_priority"] == answer["is_priority"] and changed == 0:
         state = "already a priority road" if answer["is_priority"] else "not a priority road"
         lines = [f"{street} is {state}."]
     elif answer["is_priority"]:
-        lines = [f"Enabled priority road on {street} (placed stop signs on {changed} {l_noun} across {junctions} {j_noun})."]
+        lines = [f"Enabled priority road on {street} (placed stop signs on {changed} {l_noun} across {junctions} {j_noun}{j_list})."]
     else:
-        lines = [f"Disabled priority road on {street} (cleared stop signs on {changed} {l_noun} across {junctions} {j_noun})."]
+        lines = [f"Disabled priority road on {street} (cleared stop signs on {changed} {l_noun} across {junctions} {j_noun}{j_list})."]
 
     signalized = answer.get("signalized_junctions") or []
     if answer["is_priority"] and signalized:
