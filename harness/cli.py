@@ -77,6 +77,9 @@ def add_action_commands(commands) -> None:
     add_point_arg(network, "--from", "start point in world coordinates", dest="start", required=True)
     add_point_arg(network, "--bend", "optional curve corner point (the road arcs smoothly inside this corner)", dest="bend")
     add_point_arg(network, "--to", "end point in world coordinates", dest="end", required=True)
+    network.add_argument("--elevation", type=float, metavar="METRES", help="flat height above or below terrain in 3 m steps (e.g. 12 for overpass, 36 for bridge, -12 for tunnel)")
+    network.add_argument("--start-elevation", type=float, metavar="METRES", help="height at --from in 3 m steps for slopes and ramps (default 0)")
+    network.add_argument("--end-elevation", type=float, metavar="METRES", help="height at --to in 3 m steps for slopes and ramps (default 0)")
     add_preview_arg(network, "report cost and problems without building")
 
     menu = add_command(commands, "building_types", "list the buildings in the build menu, unlocked and locked")
@@ -153,6 +156,8 @@ def validate_arguments(parser: argparse.ArgumentParser, arguments: argparse.Name
         parser.error("--tab can only be used with --view")
     if arguments.command == "info" and arguments.guide and not arguments.view:
         parser.error("--guide requires a view name")
+    if arguments.command == "build_network" and arguments.elevation is not None and (arguments.start_elevation is not None or arguments.end_elevation is not None):
+        parser.error("--elevation cannot be combined with --start-elevation or --end-elevation")
 
 
 def add_command(commands, name: str, help: str, description: str | None = None) -> argparse.ArgumentParser:
@@ -196,7 +201,7 @@ lines (the default)
   same id and length in every search.
   id         the id of the line's lowest-numbered segment
   type       the game's name for it
-  level      ground, raised (bridge or elevated) or tunnel
+  level      ground, elevated, bridge, slope or tunnel (with height in metres when above or below ground)
   direction  one-way or two-way; - for networks without traffic lanes
   lanes      traffic lanes in both directions together
   ends       its two end junctions. On a one-way line, A → B means traffic
@@ -209,9 +214,10 @@ segments (--segments)
   when you need to act on one piece of a longer line.
 
 junctions
-  Every junction named in the ends column, with its position and how many
-  pieces of network meet there. A junction where a line simply continues is
-  inside the line and not listed; --segments lists every junction.
+  Every junction named in the ends column, with its position, elevation above
+  or below terrain, and how many pieces of network meet there. A junction where
+  a line simply continues is inside the line and not listed; --segments lists
+  every junction.
 
 Anything touching the area is listed, owned or not. At most 30 entries are
 shown, nearest the centre first; the output says how many more there are."""
@@ -340,7 +346,8 @@ Examples:
 
 BUILD_NETWORK_GUIDE = """\
 Build one straight or curved piece of road, pipe, power line or other network
-between two points, or check it first with --preview.
+between two points, on the ground, elevated as a bridge, sloped as a ramp, or
+underground as a tunnel. Check it first with --preview.
 
 --bend X Z (optional)
   Builds a curved piece, like the game's Curved road tool. The point is the
@@ -348,16 +355,28 @@ between two points, or check it first with --preview.
   smoothly inside the corner and does not pass through (X, Z) itself. For
   example, --from 0 0 --bend 100 0 --to 100 100 draws a smooth 90° bend.
 
+--elevation METRES (optional)
+  Builds flat at one height above or below terrain, in 3 m steps. Most paved
+  roads, highways, rail and metro allow -36 m to +60 m; tunnels start at -12 m
+  (nothing between -12 m and 0 m). Gravel roads allow 0 m to +60 m, paths allow
+  -36 m to +24 m, power lines 0 m to +24 m, and water pipes stay at 0 m.
+
+--start-elevation METRES / --end-elevation METRES (optional)
+  Builds a ramp, slope or tunnel entrance between two heights (either omitted
+  end defaults to 0 m). Cannot be combined with --elevation.
+
 Each end snaps the way a player's click does:
-  - a point on an existing junction joins that junction
+  - a point on an existing junction joins that junction (and matches its height)
   - a point on an existing road joins that road, splitting it into two
   - a point at the edge of the map becomes an outside connection
   - anywhere else, the end stays where you put it
-The output gives each end's final position, says what it joined, and notes
-when it moved from the point you gave.
+The output gives each end's final position and elevation, says what it joined,
+and notes when it snapped from what you gave.
 
-Only the two ends join other networks. A piece that crosses another road
-partway along is refused, the same as in the game.
+Only the two ends join other networks. A piece that crosses another road at
+the same height is refused, the same as in the game; raise one end or both
+(for example +12 m) to cross over as an overpass, or lower to -12 m to tunnel
+underneath.
 
 Like a player's build, it demolishes ordinary buildings in its way, such as
 houses, shops and factories that grew on zones; the output lists them. Anything
@@ -369,7 +388,9 @@ reason, such as a steep slope, sharp bend or collision.
 
 Examples:
   csai build_network "Two-Lane Road" --from 100 -300 --to 300 -300 --preview
-  csai build_network "Two-Lane Road" --from 700 56 --bend 700 -80 --to 850 -80 --preview"""
+  csai build_network "Two-Lane Road" --from 700 56 --bend 700 -80 --to 850 -80 --preview
+  csai build_network "Two-Lane Road" --from 640 120 --to 760 120 --elevation 12 --preview
+  csai build_network "Two-Lane Road" --from 700 56 --to 700 -40 --start-elevation 0 --end-elevation 12 --preview"""
 
 
 LOOK_GUIDE = """\

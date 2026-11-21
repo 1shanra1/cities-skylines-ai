@@ -37,6 +37,7 @@ class Junction:
     z: float
     roads: int
     in_area: bool
+    elevation: int = 0
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,8 @@ class Line:
     first: int | None
     last: int | None
     nearest_distance: float
+    first_node: int = 0
+    last_node: int = 0
 
     @property
     def id(self) -> int:
@@ -71,8 +74,9 @@ def parse_segments(rows: list[str]) -> list[Segment]:
 def parse_junctions(rows: list[str]) -> dict[int, Junction]:
     junctions = {}
     for row in rows:
-        id, x, z, roads, in_area = row.split(FIELD_SEPARATOR)
-        junctions[int(id)] = Junction(int(id), float(x), float(z), int(roads), in_area == "1")
+        id, x, z, roads, in_area, *rest = row.split(FIELD_SEPARATOR)
+        elevation = int(rest[0]) if rest else 0
+        junctions[int(id)] = Junction(int(id), float(x), float(z), int(roads), in_area == "1", elevation)
     return junctions
 
 
@@ -126,7 +130,7 @@ class NetworkGraph:
     def oriented(self, chain: tuple[Segment, ...], first: int, last: int) -> Line:
         if chain[0].one_way and chain[0].source() != first:
             chain, first, last = tuple(reversed(chain)), last, first
-        return Line(chain, self.visible_end(first), self.visible_end(last), self.nearest(chain))
+        return Line(chain, self.visible_end(first), self.visible_end(last), self.nearest(chain), first, last)
 
     def visible_end(self, junction: int) -> int | None:
         continues_beyond_area = self.junctions[junction].roads == 2 and len(self.at_junction[junction]) == 1

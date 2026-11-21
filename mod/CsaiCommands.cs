@@ -53,11 +53,11 @@ namespace CitiesSkylinesAI
                 "milestone_popups_closed", run.PopUpsClosed);
         }
 
-        public static string BuildNetwork(string type, Vector2 from, Vector2? bend, Vector2 to, bool previewOnly)
+        public static string BuildNetwork(string type, Vector2 from, Vector2? bend, Vector2 to, float startElevation, float endElevation, bool previewOnly)
         {
             return CsaiSimulationThread.Run(() =>
             {
-                NetworkPlan network = CsaiNetworkBuilder.Plan(CsaiNetworks.Find(type), from, bend, to);
+                NetworkPlan network = CsaiNetworkBuilder.Plan(CsaiNetworks.Find(type), from, bend, to, startElevation, endElevation);
                 NetworkOutcome outcome = previewOnly ? CsaiNetworkBuilder.Preview(network) : CsaiNetworkBuilder.Build(network);
                 return CsaiJson.Ok(
                     "type", network.Info.GetLocalizedTitle(),
@@ -65,14 +65,17 @@ namespace CitiesSkylinesAI
                     "built", !previewOnly && outcome.Succeeded,
                     "errors", outcome.Errors,
                     "cost_cents", outcome.CostCents,
+                    "levels", outcome.Levels,
                     "start_x", (double)network.Start.m_position.x,
                     "start_z", (double)network.Start.m_position.z,
+                    "start_elevation", (double)network.Start.m_elevation,
                     "start", CsaiNetworkBuilder.DescribeEnd(network.Start),
                     "start_junction", outcome.StartJunction,
                     "bend_x", (double)network.Middle.m_position.x,
                     "bend_z", (double)network.Middle.m_position.z,
                     "end_x", (double)network.End.m_position.x,
                     "end_z", (double)network.End.m_position.z,
+                    "end_elevation", (double)network.End.m_elevation,
                     "end", CsaiNetworkBuilder.DescribeEnd(network.End),
                     "end_junction", outcome.EndJunction,
                     "collisions", outcome.Collisions);

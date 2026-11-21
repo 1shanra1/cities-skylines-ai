@@ -155,12 +155,28 @@ def format_workers(answer: dict) -> list[str]:
     return lines
 
 
+def format_elevation(metres: int) -> str:
+    if metres > 0:
+        return f"+{metres} m"
+    if metres < 0:
+        return f"{metres} m"
+    return "0 m"
+
+
 def format_segment(answer: dict) -> str:
     lines = [f"{answer['name']} (segment {answer['id']})"]
     lines.append(f"Type: {answer['network_type']}")
     position = f"({answer['x']:.1f}, {answer['z']:.1f})"
     lines.append(f"Position: {position} (outside owned area)" if answer["out_of_area"] else f"Position: {position}")
-    lines.append(f"Level: {answer['level']}")
+    start_elev = answer.get("start_elevation", 0)
+    end_elev = answer.get("end_elevation", 0)
+    has_height = start_elev != 0 or end_elev != 0
+    if not has_height:
+        lines.append(f"Level: {answer['level']}")
+    elif start_elev == end_elev:
+        lines.append(f"Level: {answer['level']} ({format_elevation(start_elev)})")
+    else:
+        lines.append(f"Level: {answer['level']} ({format_elevation(start_elev)} to {format_elevation(end_elev)})")
     if answer["lanes"] > 0:
         if answer["one_way"]:
             direction = f"one-way, {answer['from_junction']} → {answer['to_junction']}"
@@ -177,10 +193,12 @@ def format_segment(answer: dict) -> str:
 
     lines += ["", "Junctions:"]
     for row in answer["junctions"]:
-        junction_id, x, z, count, control = row.split(FIELD_SEPARATOR)
+        junction_id, x, z, count, control, *rest = row.split(FIELD_SEPARATOR)
+        elev = int(rest[0]) if rest else 0
         noun = "segment" if count == "1" else "segments"
         details = f"{count} {noun}, {control}" if control else f"{count} {noun}"
-        lines.append(f"  {junction_id} at ({x}, {z}) ({details})")
+        height = f", {format_elevation(elev)}" if (has_height or elev != 0) else ""
+        lines.append(f"  {junction_id} at ({x}, {z}){height} ({details})")
 
     lines += ["", *format_problem_lines(answer["problems"])]
     return "\n".join(lines)

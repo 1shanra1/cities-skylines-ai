@@ -140,14 +140,21 @@ namespace CitiesSkylinesAI
 
         private static string JunctionRow(ushort id, NetNode node, AreaOnGround area)
         {
-            return Row(id, node.m_position.x, node.m_position.z, node.CountSegments(), area.Contains(node.m_position) ? 1 : 0);
+            return Row(id, node.m_position.x, node.m_position.z, node.CountSegments(), area.Contains(node.m_position) ? 1 : 0, ElevationOf(node));
+        }
+
+        public static int ElevationOf(NetNode node)
+        {
+            NetInfo info = node.Info;
+            if (info == null || info.m_class.m_layer == ItemClass.Layer.WaterPipes)
+                return 0;
+            bool underground = (node.m_flags & NetNode.Flags.Underground) != 0 || info.m_netAI.IsUnderground();
+            return underground ? -(int)node.m_elevation : (int)node.m_elevation;
         }
 
         public static string LevelOf(NetInfo info)
         {
-            if (info.m_netAI.IsUnderground() || info.m_class.m_layer == ItemClass.Layer.WaterPipes)
-                return "tunnel";
-            return info.m_netAI.IsOverground() ? "raised" : "ground";
+            return CsaiNetworkNames.LevelOf(info);
         }
 
         private static string Row(params object[] fields)

@@ -93,6 +93,17 @@ def format_point(x: float, z: float) -> str:
     return f"({x:.1f}, {z:.1f})"
 
 
+def format_elevation(metres: float) -> str:
+    rounded = round(metres)
+    if abs(metres - rounded) < 0.05:
+        if rounded > 0:
+            return f"+{rounded} m"
+        if rounded < 0:
+            return f"{rounded} m"
+        return "0 m"
+    return f"{metres:+.1f} m" if metres > 0 else f"{metres:.1f} m"
+
+
 def bailout_file() -> Path | None:
     folder = os.environ.get(STATE_FOLDER_VARIABLE)
     return Path(folder) / BAILOUT_FILE if folder else None
@@ -192,12 +203,34 @@ def milestone_notes(milestones: list[str], unlocked_before: dict[str, set[str]],
 
 def build_network(arguments: argparse.Namespace) -> str:
     mode = "preview" if arguments.preview else "build"
+    if arguments.elevation is not None:
+        start_elev = end_elev = arguments.elevation
+    else:
+        start_elev = arguments.start_elevation if arguments.start_elevation is not None else 0.0
+        end_elev = arguments.end_elevation if arguments.end_elevation is not None else 0.0
     extra = arguments.bend or []
-    answer = send("build_network", arguments.type, *arguments.start, *arguments.end, mode, *extra)
+    answer = send("build_network", arguments.type, *arguments.start, *arguments.end, start_elev, end_elev, mode, *extra)
     lines = [network_headline(answer, arguments.preview)]
-    for label, requested in (("start", arguments.start), ("end", arguments.end)):
+    show_elevation = (
+        arguments.elevation is not None
+        or arguments.start_elevation is not None
+        or arguments.end_elevation is not None
+        or abs(answer["start_elevation"]) > SNAP_NOTICE_DISTANCE
+        or abs(answer["end_elevation"]) > SNAP_NOTICE_DISTANCE
+    )
+    for label, requested, req_elev in (("start", arguments.start, start_elev), ("end", arguments.end, end_elev)):
         junction = answer[f"{label}_junction"] if answer["built"] else None
-        lines.append(network_end(label.capitalize(), answer[f"{label}_x"], answer[f"{label}_z"], answer[label], requested, junction))
+        lines.append(network_end(
+            label.capitalize(),
+            answer[f"{label}_x"],
+            answer[f"{label}_z"],
+            answer[f"{label}_elevation"],
+            answer[label],
+            requested,
+            req_elev,
+            show_elevation,
+            junction,
+        ))
     if answer.get("curved"):
         lines.append(f"Bend corner: {format_point(answer['bend_x'], answer['bend_z'])}.")
     if answer["errors"]:
@@ -212,6 +245,9 @@ def build_network(arguments: argparse.Namespace) -> str:
 def network_headline(answer: dict, preview: bool) -> str:
     cost = format_money(answer["cost_cents"])
     kind = f"curved {answer['type']}" if answer.get("curved") else answer["type"]
+    levels = answer.get("levels") or []
+    if levels and levels != ["ground"]:
+        kind += f" ({' → '.join(levels)})"
     if preview:
         return f"Preview of {kind}: it would cost {cost}. Nothing was built."
     if answer["built"]:
@@ -219,10 +255,26 @@ def network_headline(answer: dict, preview: bool) -> str:
     return f"Did not build {kind}."
 
 
-def network_end(label: str, x: float, z: float, description: str, requested: list[float], junction: int | None) -> str:
-    line = f"{label} {format_point(x, z)} {description}"
+def network_end(
+    label: str,
+    x: float,
+    z: float,
+    elevation: float,
+    description: str,
+    requested: list[float],
+    requested_elevation: float,
+    show_elevation: bool,
+    junction: int | None,
+) -> str:
+    height = f" at {format_elevation(elevation)}" if show_elevation else ""
+    line = f"{label} {format_point(x, z)}{height} {description}"
+    snaps = []
     if abs(x - requested[0]) > SNAP_NOTICE_DISTANCE or abs(z - requested[1]) > SNAP_NOTICE_DISTANCE:
-        line += f" (snapped from {format_point(*requested)})"
+        snaps.append(f"from {format_point(*requested)}")
+    if abs(elevation - requested_elevation) > SNAP_NOTICE_DISTANCE:
+        snaps.append(f"elevation from {format_elevation(requested_elevation)}")
+    if snaps:
+        line += f" (snapped {', '.join(snaps)})"
     if junction and f"junction {junction}" not in description:
         line += f"; it is now junction {junction}"
     return line + "."
@@ -383,22 +435,41 @@ def find(arguments: argparse.Namespace) -> str:
 
     lines = [f"Networks touching x {area.min_x:.0f} to {area.max_x:.0f} and z {area.min_z:.0f} to {area.max_z:.0f}: {len(found)} {kind}."]
     if shown:
-        lines += ["", kind, *table(["id", "type", "level", "direction", "lanes", "ends", "length"], [network_row(item) for item in shown])]
-        lines += ["", "junctions", *table(["id", "position", "roads"],
-                                         [[str(j.id), f"({j.x:.1f}, {j.z:.1f})", str(j.roads)] for j in junctions])]
+        lines += ["", kind, *table(["id", "type", "level", "direction", "lanes", "ends", "length"], [network_row(item, graph.junctions) for item in shown])]
+        lines += ["", "junctions", *table(["id", "position", "elevation", "roads"],
+                                         [[str(j.id), f"({j.x:.1f}, {j.z:.1f})", format_elevation(j.elevation), str(j.roads)] for j in junctions])]
     if len(found) > len(shown):
         lines += ["", f"Showing the {len(shown)} {kind} nearest the centre; {len(found) - len(shown)} more. Use a smaller --width to see the rest."]
     return "\n".join(lines)
 
 
-def network_row(item: Line) -> list[str]:
+def network_row(item: Line, junctions: dict) -> list[str]:
     sample = item.sample
     end_names = [CONTINUES_LABEL if end is CONTINUES_OUTSIDE else str(end) for end in (item.first, item.last)]
     has_lanes = sample.lanes > 0
     direction = ("one-way" if sample.one_way else "two-way") if has_lanes else "-"
     joint = " → " if sample.one_way else " — "
-    return [str(item.id), sample.type, sample.level, direction, str(sample.lanes) if has_lanes else "-",
+    level = format_line_level(item, junctions)
+    return [str(item.id), sample.type, level, direction, str(sample.lanes) if has_lanes else "-",
             joint.join(end_names), f"{item.length:.0f} m"]
+
+
+def format_line_level(item: Line, junctions: dict) -> str:
+    level = item.sample.level
+    node_ids = {node for segment in item.segments for node in (segment.start, segment.end)}
+    elevations = [junctions[node].elevation for node in node_ids if node in junctions]
+    if not elevations:
+        return level
+    low, high = min(elevations), max(elevations)
+    if low == 0 and high == 0:
+        return level
+    if low == high:
+        return f"{level} ({format_elevation(low)})"
+    start_elev = junctions[item.first_node].elevation if item.first_node in junctions else low
+    end_elev = junctions[item.last_node].elevation if item.last_node in junctions else high
+    if start_elev != end_elev and min(start_elev, end_elev) == low and max(start_elev, end_elev) == high:
+        return f"{level} ({format_elevation(start_elev)} to {format_elevation(end_elev)})"
+    return f"{level} ({format_elevation(low)} to {format_elevation(high)})"
 
 
 def problems(arguments: argparse.Namespace) -> str:

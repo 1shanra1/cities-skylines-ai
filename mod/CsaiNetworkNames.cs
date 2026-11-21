@@ -7,6 +7,7 @@ namespace CitiesSkylinesAI
     {
         private const string TitleTable = "NET_TITLE";
         private static Dictionary<NetInfo, NetInfo> s_groundVersions;
+        private static Dictionary<NetInfo, string> s_variantLevels;
 
         public static string Of(NetInfo info)
         {
@@ -17,6 +18,20 @@ namespace CitiesSkylinesAI
             return info.name;
         }
 
+        public static string LevelOf(NetInfo info)
+        {
+            if (info == null)
+                return "ground";
+            EnsureVariantMaps();
+            if (s_variantLevels.TryGetValue(info, out string variantLevel))
+                return variantLevel;
+            if (info.m_netAI.IsUnderground() || info.m_class.m_layer == ItemClass.Layer.WaterPipes)
+                return "tunnel";
+            if (info.m_netAI.IsBridge())
+                return "bridge";
+            return info.m_netAI.IsOverground() ? "elevated" : "ground";
+        }
+
         private static bool HasTitle(NetInfo info)
         {
             return Locale.Exists(TitleTable, info.name);
@@ -24,33 +39,76 @@ namespace CitiesSkylinesAI
 
         private static Dictionary<NetInfo, NetInfo> GroundVersions()
         {
-            if (s_groundVersions != null)
-                return s_groundVersions;
-            s_groundVersions = new Dictionary<NetInfo, NetInfo>();
-            for (uint i = 0; i < PrefabCollection<NetInfo>.LoadedCount(); i++)
-            {
-                NetInfo ground = PrefabCollection<NetInfo>.GetLoaded(i);
-                if (ground != null)
-                    foreach (NetInfo variant in RaisedAndSunkenVariantsOf(ground))
-                        if (variant != null && !s_groundVersions.ContainsKey(variant))
-                            s_groundVersions.Add(variant, ground);
-            }
+            EnsureVariantMaps();
             return s_groundVersions;
         }
 
-        private static NetInfo[] RaisedAndSunkenVariantsOf(NetInfo ground)
+        private static void EnsureVariantMaps()
+        {
+            if (s_groundVersions != null)
+                return;
+            s_groundVersions = new Dictionary<NetInfo, NetInfo>();
+            s_variantLevels = new Dictionary<NetInfo, string>();
+            int count = PrefabCollection<NetInfo>.LoadedCount();
+            for (uint i = 0; i < count; i++)
+            {
+                NetInfo ground = PrefabCollection<NetInfo>.GetLoaded(i);
+                if (ground != null && IsPlayerBuildable(ground))
+                    RegisterVariants(ground);
+            }
+            for (uint i = 0; i < count; i++)
+            {
+                NetInfo ground = PrefabCollection<NetInfo>.GetLoaded(i);
+                if (ground != null && !IsPlayerBuildable(ground))
+                    RegisterVariants(ground);
+            }
+        }
+
+        private static bool IsPlayerBuildable(NetInfo info)
+        {
+            return info.m_placementStyle == ItemClass.Placement.Manual
+                && (info.m_availableIn & ItemClass.Availability.Game) != 0;
+        }
+
+        private static void RegisterVariants(NetInfo ground)
         {
             switch (ground.m_netAI)
             {
                 case RoadAI road:
-                    return new[] { road.m_elevatedInfo, road.m_bridgeInfo, road.m_slopeInfo, road.m_tunnelInfo };
+                    Register(ground, road.m_elevatedInfo, "elevated");
+                    Register(ground, road.m_bridgeInfo, "bridge");
+                    Register(ground, road.m_slopeInfo, "slope");
+                    Register(ground, road.m_tunnelInfo, "tunnel");
+                    break;
                 case TrainTrackAI track:
-                    return new[] { track.m_elevatedInfo, track.m_bridgeInfo, track.m_slopeInfo, track.m_tunnelInfo };
+                    Register(ground, track.m_elevatedInfo, "elevated");
+                    Register(ground, track.m_bridgeInfo, "bridge");
+                    Register(ground, track.m_slopeInfo, "slope");
+                    Register(ground, track.m_tunnelInfo, "tunnel");
+                    break;
                 case PedestrianPathAI path:
-                    return new[] { path.m_elevatedInfo, path.m_bridgeInfo, path.m_slopeInfo, path.m_tunnelInfo };
-                default:
-                    return new NetInfo[0];
+                    Register(ground, path.m_elevatedInfo, "elevated");
+                    Register(ground, path.m_bridgeInfo, "bridge");
+                    Register(ground, path.m_slopeInfo, "slope");
+                    Register(ground, path.m_tunnelInfo, "tunnel");
+                    break;
+                case MetroTrackAI metro:
+                    Register(ground, metro.m_elevatedInfo, "elevated");
+                    Register(ground, metro.m_bridgeInfo, "bridge");
+                    Register(ground, metro.m_slopeInfo, "slope");
+                    Register(ground, metro.m_tunnelInfo, "tunnel");
+                    break;
             }
+        }
+
+        private static void Register(NetInfo ground, NetInfo variant, string level)
+        {
+            if (variant == null)
+                return;
+            if (!s_groundVersions.ContainsKey(variant))
+                s_groundVersions.Add(variant, ground);
+            if (!s_variantLevels.ContainsKey(variant))
+                s_variantLevels.Add(variant, level);
         }
     }
 }

@@ -65,10 +65,12 @@ namespace CitiesSkylinesAI
             NetSegment.Flags firstYield = (firstNodeId == segment.m_startNode) ? NetSegment.Flags.YieldStart : NetSegment.Flags.YieldEnd;
             NetSegment.Flags secondYield = (secondNodeId == segment.m_startNode) ? NetSegment.Flags.YieldStart : NetSegment.Flags.YieldEnd;
 
+            NetNode firstNode = networks.m_nodes.m_buffer[firstNodeId];
+            NetNode secondNode = networks.m_nodes.m_buffer[secondNodeId];
             string[] junctions = new[]
             {
-                JunctionRow(firstNodeId, networks.m_nodes.m_buffer[firstNodeId], segment.m_flags, firstYield, lanes > 0),
-                JunctionRow(secondNodeId, networks.m_nodes.m_buffer[secondNodeId], segment.m_flags, secondYield, lanes > 0),
+                JunctionRow(firstNodeId, firstNode, segment.m_flags, firstYield, lanes > 0),
+                JunctionRow(secondNodeId, secondNode, segment.m_flags, secondYield, lanes > 0),
             };
 
             List<string> problems = new List<string>(CsaiProblems.ForSegment(id));
@@ -86,6 +88,8 @@ namespace CitiesSkylinesAI
                 "z", (double)segment.m_middlePosition.z,
                 "out_of_area", outOfArea,
                 "level", level,
+                "start_elevation", CsaiNetworkLookup.ElevationOf(firstNode),
+                "end_elevation", CsaiNetworkLookup.ElevationOf(secondNode),
                 "lanes", lanes,
                 "one_way", oneWay,
                 "from_junction", (int)firstNodeId,
@@ -128,6 +132,7 @@ namespace CitiesSkylinesAI
                 node.m_position.z.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture),
                 node.CountSegments().ToString(),
                 control,
+                CsaiNetworkLookup.ElevationOf(node).ToString(System.Globalization.CultureInfo.InvariantCulture),
             });
         }
 
