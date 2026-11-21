@@ -35,6 +35,12 @@ namespace CitiesSkylinesAI
             return ShortRows(segment.m_problems, null);
         }
 
+        public static string[] ForJunction(ushort id)
+        {
+            NetNode node = Singleton<NetManager>.instance.m_nodes.m_buffer[id];
+            return ShortRows(node.m_problems, null);
+        }
+
         private static string[] ShortRows(Notification.ProblemStruct problems, BuildingInfo info)
         {
             List<string> rows = new List<string>();

@@ -71,6 +71,11 @@ namespace CitiesSkylinesAI
                 JunctionRow(secondNodeId, networks.m_nodes.m_buffer[secondNodeId], segment.m_flags, secondYield, lanes > 0),
             };
 
+            List<string> problems = new List<string>(CsaiProblems.ForSegment(id));
+            AddJunctionProblems(problems, firstNodeId);
+            if (secondNodeId != firstNodeId)
+                AddJunctionProblems(problems, secondNodeId);
+
             return CsaiJson.Ok(
                 "found", true,
                 "kind", "segment",
@@ -91,7 +96,17 @@ namespace CitiesSkylinesAI
                 "priority_road", priorityRoad,
                 "can_toggle_priority", canTogglePriority,
                 "junctions", junctions,
-                "problems", CsaiProblems.ForSegment(id));
+                "problems", problems.ToArray());
+        }
+
+        private static void AddJunctionProblems(List<string> target, ushort junctionId)
+        {
+            foreach (string row in CsaiProblems.ForJunction(junctionId))
+            {
+                int sep = row.IndexOf(CsaiBridgeFormat.Separator);
+                if (sep >= 0)
+                    target.Add(row.Substring(0, sep + 1) + $"Junction {junctionId}: " + row.Substring(sep + 1));
+            }
         }
 
         private static string JunctionRow(ushort nodeId, NetNode node, NetSegment.Flags segmentFlags, NetSegment.Flags yieldFlag, bool hasLanes)
