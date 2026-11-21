@@ -28,6 +28,7 @@ namespace CitiesSkylinesAI
             { "build_network", arguments => CsaiCommands.BuildNetwork(
                 type: arguments.Text(0),
                 from: arguments.Point(1),
+                bend: string.IsNullOrEmpty(arguments.OptionalText(6)) ? (Vector2?)null : arguments.Point(6),
                 to: arguments.Point(3),
                 previewOnly: arguments.Flag(5, "preview", "build")) },
             { "find_networks", arguments => CsaiCommands.FindNetworks(new AreaOnGround

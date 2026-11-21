@@ -192,11 +192,14 @@ def milestone_notes(milestones: list[str], unlocked_before: dict[str, set[str]],
 
 def build_network(arguments: argparse.Namespace) -> str:
     mode = "preview" if arguments.preview else "build"
-    answer = send("build_network", arguments.type, *arguments.start, *arguments.end, mode)
+    extra = arguments.bend or []
+    answer = send("build_network", arguments.type, *arguments.start, *arguments.end, mode, *extra)
     lines = [network_headline(answer, arguments.preview)]
     for label, requested in (("start", arguments.start), ("end", arguments.end)):
         junction = answer[f"{label}_junction"] if answer["built"] else None
         lines.append(network_end(label.capitalize(), answer[f"{label}_x"], answer[f"{label}_z"], answer[label], requested, junction))
+    if answer.get("curved"):
+        lines.append(f"Bend corner: {format_point(answer['bend_x'], answer['bend_z'])}.")
     if answer["errors"]:
         refusal = "The game would refuse it" if arguments.preview else "The game refused it"
         lines.append(f"{refusal}: {'; '.join(answer['errors'])}")
@@ -208,11 +211,12 @@ def build_network(arguments: argparse.Namespace) -> str:
 
 def network_headline(answer: dict, preview: bool) -> str:
     cost = format_money(answer["cost_cents"])
+    kind = f"curved {answer['type']}" if answer.get("curved") else answer["type"]
     if preview:
-        return f"Preview of {answer['type']}: it would cost {cost}. Nothing was built."
+        return f"Preview of {kind}: it would cost {cost}. Nothing was built."
     if answer["built"]:
-        return f"Built {answer['type']} for {cost}."
-    return f"Did not build {answer['type']}."
+        return f"Built {kind} for {cost}."
+    return f"Did not build {kind}."
 
 
 def network_end(label: str, x: float, z: float, description: str, requested: list[float], junction: int | None) -> str:

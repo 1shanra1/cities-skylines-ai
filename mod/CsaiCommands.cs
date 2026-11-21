@@ -53,14 +53,15 @@ namespace CitiesSkylinesAI
                 "milestone_popups_closed", run.PopUpsClosed);
         }
 
-        public static string BuildNetwork(string type, Vector2 from, Vector2 to, bool previewOnly)
+        public static string BuildNetwork(string type, Vector2 from, Vector2? bend, Vector2 to, bool previewOnly)
         {
             return CsaiSimulationThread.Run(() =>
             {
-                StraightNetwork network = CsaiNetworkBuilder.PlanStraight(CsaiNetworks.Find(type), from, to);
+                NetworkPlan network = CsaiNetworkBuilder.Plan(CsaiNetworks.Find(type), from, bend, to);
                 NetworkOutcome outcome = previewOnly ? CsaiNetworkBuilder.Preview(network) : CsaiNetworkBuilder.Build(network);
                 return CsaiJson.Ok(
                     "type", network.Info.GetLocalizedTitle(),
+                    "curved", network.Curved,
                     "built", !previewOnly && outcome.Succeeded,
                     "errors", outcome.Errors,
                     "cost_cents", outcome.CostCents,
@@ -68,6 +69,8 @@ namespace CitiesSkylinesAI
                     "start_z", (double)network.Start.m_position.z,
                     "start", CsaiNetworkBuilder.DescribeEnd(network.Start),
                     "start_junction", outcome.StartJunction,
+                    "bend_x", (double)network.Middle.m_position.x,
+                    "bend_z", (double)network.Middle.m_position.z,
                     "end_x", (double)network.End.m_position.x,
                     "end_z", (double)network.End.m_position.z,
                     "end", CsaiNetworkBuilder.DescribeEnd(network.End),

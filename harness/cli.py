@@ -72,9 +72,10 @@ def add_action_commands(commands) -> None:
 
     add_command(commands, "network_types", "list the roads, pipes and other networks, unlocked and locked")
 
-    network = add_command(commands, "build_network", "build one straight road, pipe, power line or other network", BUILD_NETWORK_GUIDE)
+    network = add_command(commands, "build_network", "build one straight or curved road, pipe, power line or other network", BUILD_NETWORK_GUIDE)
     network.add_argument("type", help="the network's name as the game shows it, for example 'Two-Lane Road'. csai network_types lists them")
     add_point_arg(network, "--from", "start point in world coordinates", dest="start", required=True)
+    add_point_arg(network, "--bend", "optional curve corner point (the road arcs smoothly inside this corner)", dest="bend")
     add_point_arg(network, "--to", "end point in world coordinates", dest="end", required=True)
     add_preview_arg(network, "report cost and problems without building")
 
@@ -338,8 +339,14 @@ Examples:
 
 
 BUILD_NETWORK_GUIDE = """\
-Build one straight piece of road, pipe, power line or other network between two
-points, or check it first with --preview.
+Build one straight or curved piece of road, pipe, power line or other network
+between two points, or check it first with --preview.
+
+--bend X Z (optional)
+  Builds a curved piece, like the game's Curved road tool. The point is the
+  tangent corner where the start and end headings meet — the road curves
+  smoothly inside the corner and does not pass through (X, Z) itself. For
+  example, --from 0 0 --bend 100 0 --to 100 100 draws a smooth 90° bend.
 
 Each end snaps the way a player's click does:
   - a point on an existing junction joins that junction
@@ -358,10 +365,11 @@ else in its way makes the game refuse, and the output names what is in the
 way.
 
 The game checks every build. If it refuses, the output gives the game's own
-reason, such as a steep slope or a collision.
+reason, such as a steep slope, sharp bend or collision.
 
-Example:
-  csai build_network "Two-Lane Road" --from 100 -300 --to 300 -300 --preview"""
+Examples:
+  csai build_network "Two-Lane Road" --from 100 -300 --to 300 -300 --preview
+  csai build_network "Two-Lane Road" --from 700 56 --bend 700 -80 --to 850 -80 --preview"""
 
 
 LOOK_GUIDE = """\
