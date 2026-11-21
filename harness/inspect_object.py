@@ -15,6 +15,8 @@ def format_inspect(answer: dict) -> str:
         return format_service_building(answer)
     if kind == "zoned_building":
         return format_zoned_building(answer)
+    if kind == "segment":
+        return format_segment(answer)
     raise ValueError(f"unsupported inspect kind '{kind}'")
 
 
@@ -151,3 +153,34 @@ def format_workers(answer: dict) -> list[str]:
     if answer["overeducated_workers"] > 0:
         lines.append(f"  Overeducated workers: {answer['overeducated_workers']}")
     return lines
+
+
+def format_segment(answer: dict) -> str:
+    lines = [f"{answer['name']} (segment {answer['id']})"]
+    lines.append(f"Type: {answer['network_type']}")
+    position = f"({answer['x']:.1f}, {answer['z']:.1f})"
+    lines.append(f"Position: {position} (outside owned area)" if answer["out_of_area"] else f"Position: {position}")
+    lines.append(f"Level: {answer['level']}")
+    if answer["lanes"] > 0:
+        if answer["one_way"]:
+            direction = f"one-way, {answer['from_junction']} → {answer['to_junction']}"
+        else:
+            direction = "two-way"
+        lines.append(f"Lanes: {answer['lanes']} ({direction})")
+    lines.append(f"Length: {answer['length_m']:.0f} m")
+    if answer["traffic_flow_pct"] >= 0:
+        lines.append(f"Traffic flow: {answer['traffic_flow_pct']}%")
+    if answer["has_priority_road"]:
+        state = "yes" if answer["priority_road"] else "no"
+        note = "" if answer["can_toggle_priority"] else " (cannot be toggled)"
+        lines.append(f"Priority road: {state}{note}")
+
+    lines += ["", "Junctions:"]
+    for row in answer["junctions"]:
+        junction_id, x, z, count, control = row.split(FIELD_SEPARATOR)
+        noun = "segment" if count == "1" else "segments"
+        details = f"{count} {noun}, {control}" if control else f"{count} {noun}"
+        lines.append(f"  {junction_id} at ({x}, {z}) ({details})")
+
+    lines += ["", *format_problem_lines(answer["problems"])]
+    return "\n".join(lines)

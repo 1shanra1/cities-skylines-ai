@@ -31,8 +31,89 @@ namespace CitiesSkylinesAI
             if (target.Kind == "building")
                 return InspectBuilding(target.Id);
             if (target.Kind == "segment")
-                return CsaiJson.Error("road and network segment inspect is not implemented yet");
+                return InspectSegment(target.Id);
             return CsaiJson.Ok("found", false, "kind", "");
+        }
+
+        private static string InspectSegment(ushort id)
+        {
+            NetManager networks = Singleton<NetManager>.instance;
+            NetSegment segment = networks.m_segments.m_buffer[id];
+            NetInfo info = segment.Info;
+
+            string networkType = CsaiNetworkNames.Of(info);
+            string name = networks.GetSegmentName(id);
+            if (string.IsNullOrEmpty(name))
+                name = networkType;
+
+            bool hasPriorityRoad = (info.m_vehicleTypes & (VehicleInfo.VehicleType.Car | VehicleInfo.VehicleType.Tram | VehicleInfo.VehicleType.Trolleybus)) != 0;
+            bool canTogglePriority = false;
+            bool priorityRoad = hasPriorityRoad && networks.IsPriorityRoad(id, out canTogglePriority);
+
+            bool forwardOnly = info.m_hasForwardVehicleLanes && !info.m_hasBackwardVehicleLanes;
+            bool backwardOnly = info.m_hasBackwardVehicleLanes && !info.m_hasForwardVehicleLanes;
+            bool oneWay = forwardOnly || backwardOnly;
+            bool inverted = (segment.m_flags & NetSegment.Flags.Invert) != 0;
+            bool flowsFromStartToEnd = forwardOnly ? !inverted : inverted;
+            int lanes = info.m_forwardVehicleLaneCount + info.m_backwardVehicleLaneCount;
+            string level = CsaiNetworkLookup.LevelOf(info);
+            double length = CsaiNetworkLookup.LengthAlong(segment, networks);
+            bool outOfArea = DefaultTool.IsOutOfCityArea(id);
+
+            ushort firstNodeId = (oneWay && !flowsFromStartToEnd) ? segment.m_endNode : segment.m_startNode;
+            ushort secondNodeId = (oneWay && !flowsFromStartToEnd) ? segment.m_startNode : segment.m_endNode;
+            NetSegment.Flags firstYield = (firstNodeId == segment.m_startNode) ? NetSegment.Flags.YieldStart : NetSegment.Flags.YieldEnd;
+            NetSegment.Flags secondYield = (secondNodeId == segment.m_startNode) ? NetSegment.Flags.YieldStart : NetSegment.Flags.YieldEnd;
+
+            string[] junctions = new[]
+            {
+                JunctionRow(firstNodeId, networks.m_nodes.m_buffer[firstNodeId], segment.m_flags, firstYield, lanes > 0),
+                JunctionRow(secondNodeId, networks.m_nodes.m_buffer[secondNodeId], segment.m_flags, secondYield, lanes > 0),
+            };
+
+            return CsaiJson.Ok(
+                "found", true,
+                "kind", "segment",
+                "id", (int)id,
+                "name", name,
+                "network_type", networkType,
+                "x", (double)segment.m_middlePosition.x,
+                "z", (double)segment.m_middlePosition.z,
+                "out_of_area", outOfArea,
+                "level", level,
+                "lanes", lanes,
+                "one_way", oneWay,
+                "from_junction", (int)firstNodeId,
+                "to_junction", (int)secondNodeId,
+                "length_m", length,
+                "traffic_flow_pct", lanes > 0 ? Mathf.Clamp(100 - segment.m_trafficDensity, 0, 100) : -1,
+                "has_priority_road", hasPriorityRoad,
+                "priority_road", priorityRoad,
+                "can_toggle_priority", canTogglePriority,
+                "junctions", junctions,
+                "problems", CsaiProblems.ForSegment(id));
+        }
+
+        private static string JunctionRow(ushort nodeId, NetNode node, NetSegment.Flags segmentFlags, NetSegment.Flags yieldFlag, bool hasLanes)
+        {
+            string control = "";
+            if (hasLanes && (node.m_flags & NetNode.Flags.Junction) != 0)
+            {
+                if ((node.m_flags & NetNode.Flags.TrafficLights) != 0)
+                    control = "traffic lights";
+                else if ((segmentFlags & yieldFlag) != 0)
+                    control = "stop sign";
+                else
+                    control = "no signals";
+            }
+            return string.Join(CsaiBridgeFormat.Separator.ToString(), new[]
+            {
+                nodeId.ToString(),
+                node.m_position.x.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture),
+                node.m_position.z.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture),
+                node.CountSegments().ToString(),
+                control,
+            });
         }
 
         private static string InspectBuilding(ushort id)

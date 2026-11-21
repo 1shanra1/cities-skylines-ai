@@ -143,7 +143,7 @@ namespace CitiesSkylinesAI
             return Row(id, node.m_position.x, node.m_position.z, node.CountSegments(), area.Contains(node.m_position) ? 1 : 0);
         }
 
-        private static string LevelOf(NetInfo info)
+        public static string LevelOf(NetInfo info)
         {
             if (info.m_netAI.IsUnderground() || info.m_class.m_layer == ItemClass.Layer.WaterPipes)
                 return "tunnel";
