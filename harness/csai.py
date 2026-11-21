@@ -234,16 +234,16 @@ def look(arguments: argparse.Namespace) -> str:
         lines.append(f"It looks at ({arguments.centre[0]:.0f}, {arguments.centre[1]:.0f}) facing {facing(arguments.rotation)}, tilted {arguments.tilt:.0f}° down. "
                      f"About {arguments.width:.0f} m of ground fits across the middle. It has no grid, because perspective makes distances uneven.")
     if arguments.zones:
-        width, height = append_legend(image, zone_colours())
+        width, height = append_legend(image, zone_colours(), title="Zones")
         lines[0] = f"Saved {image} ({width} × {height} pixels)."
         lines.append(f"It shows the zone grid the way the game draws it while the zoning tool is open. "
                      f"A strip below the map, {height - arguments.pixels} pixels high, shows the colour of each unlocked zone type; unzoned cells have grid lines only.")
     elif arguments.view:
         legend = info_view_legend(arguments.view, tab)
-        label = answer["view_title"] + (f" ({answer['tab_title']})" if answer.get("tab_title") else "")
+        label = answer["view_title"] + (f" - {answer['tab_title']}" if answer.get("tab_title") else "")
+        width, height = append_legend(image, legend, title=label)
+        lines[0] = f"Saved {image} ({width} × {height} pixels)."
         if legend:
-            width, height = append_legend(image, legend)
-            lines[0] = f"Saved {image} ({width} × {height} pixels)."
             lines.append(f"It shows the game's {label} info view. "
                          f"A strip below the map, {height - arguments.pixels} pixels high, shows the view's legend.")
         else:

@@ -188,16 +188,23 @@ class LegendGradient:
 LegendEntry = LegendSwatch | LegendGradient
 
 
-def append_legend(image_path: Path, entries: list[LegendEntry]) -> tuple[int, int]:
+def append_legend(image_path: Path, entries: list[LegendEntry], title: str = "") -> tuple[int, int]:
     picture = Image.open(image_path).convert("RGB")
-    if not entries:
+    if not entries and not title:
         return picture.size
     font = ImageFont.load_default(size=max(12, round(picture.width * TEXT_SIZE_PER_PIXEL)))
     line_height = round(font.size * LEGEND_LINE_PER_TEXT)
-    strip = Image.new("RGB", (picture.width, line_height * len(entries) + line_height // 2), LABEL_BACKING[:3])
+    header_rows = 1 if title else 0
+    strip = Image.new("RGB", (picture.width, line_height * (len(entries) + header_rows) + line_height // 2), LABEL_BACKING[:3])
     pen = ImageDraw.Draw(strip)
+    if title:
+        header_mid = line_height // 4 + line_height // 2
+        pen.text((font.size, header_mid), title, font=font, anchor="lm", fill=OWNED_EDGE_COLOUR[:3])
+        if entries:
+            divider_y = line_height // 4 + line_height
+            pen.line([(font.size, divider_y), (picture.width - font.size, divider_y)], fill=(70, 76, 74))
     for row, entry in enumerate(entries):
-        top = line_height // 4 + row * line_height
+        top = line_height // 4 + (row + header_rows) * line_height
         mid = top + line_height // 2
         if isinstance(entry, LegendSwatch):
             swatch = font.size

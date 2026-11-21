@@ -199,7 +199,7 @@ namespace CitiesSkylinesAI
                     },
                 },
                 Stats = HealthPanel,
-                Legend = _ => HealthLegend(),
+                Legend = HealthLegend,
             },
             new InfoViewSpec
             {
@@ -552,8 +552,7 @@ namespace CitiesSkylinesAI
                 if (Normalize(tab.Slug) == normalized || Normalize(tab.Title) == normalized)
                     return tab;
             }
-            string known = string.Join(", ", Array.ConvertAll(view.Tabs, t => t.Slug));
-            throw new ArgumentException($"'{view.Title()}' has no tab called '{query}'. Tabs: {known}");
+            throw new ArgumentException($"'{view.Title()}' has no tab called '{query}'. Tabs: {FormatTabList(view)}");
         }
 
         private static string FormatTabList(InfoViewSpec view)
@@ -679,9 +678,9 @@ namespace CitiesSkylinesAI
             {
                 LegendRow.Swatch(facilities, Locale.Get("INFO_ACTIVE"), c.m_activeColor),
                 LegendRow.Swatch(facilities, Locale.Get("INFO_INACTIVE"), c.m_inactiveColor),
-                LegendRow.Gradient(Locale.Get("INFO_GARBAGE_AMOUNT"), "Low", "High", 0, c.m_targetColor, c.m_negativeColor),
-                LegendRow.Gradient(Locale.Get("INFO_GARBAGE_LANDFILL"), "Empty", "Full", 0, c.m_targetColor, c.m_negativeColor),
-                LegendRow.Gradient(Locale.Get("INFO_GARBAGE_COVERAGE"), "Poor", "Good", 0, cov.m_badCoverage, cov.m_goodCoverage),
+                LegendRow.Gradient("Buildings (garbage)", "Low", "High", 0, c.m_targetColor, c.m_negativeColor),
+                LegendRow.Gradient("Landfills (usage)", "Empty", "Full", 0, c.m_targetColor, c.m_negativeColor),
+                LegendRow.Gradient("Road coverage", "Poor", "Good", 0, cov.m_badCoverage, cov.m_goodCoverage),
             };
         }
 
@@ -757,18 +756,22 @@ namespace CitiesSkylinesAI
         {
             InfoProperties.ModeProperties c = ModeColours(InfoManager.InfoMode.Education);
             CoverageProperties cov = Singleton<CoverageManager>.instance.m_properties;
-            string buildings = Locale.Exists("INFO_EDUCATION_BUILDING", ((int)subMode).ToString())
-                ? Locale.Get("INFO_EDUCATION_BUILDING", (int)subMode)
-                : Locale.Get("INFO_EDUCATION_SCHOOLS");
+            string buildings = subMode == InfoManager.SubInfoMode.WaterPower
+                ? "High schools"
+                : subMode == InfoManager.SubInfoMode.WindPower
+                    ? "Universities"
+                    : subMode == InfoManager.SubInfoMode.LibraryEducation
+                        ? "Public libraries"
+                        : "Elementary schools";
             string rateLabel = subMode == InfoManager.SubInfoMode.LibraryEducation
-                ? Locale.Get("INFO_EDUCATION_LIBRARYAVAILABILITY")
-                : Locale.Get("INFO_EDUCATION_GRADUATED");
+                ? "Buildings (library access)"
+                : "Buildings (graduated)";
             return new[]
             {
                 LegendRow.Swatch(buildings, Locale.Get("INFO_ACTIVE"), c.m_activeColor),
                 LegendRow.Swatch(buildings, Locale.Get("INFO_INACTIVE"), c.m_inactiveColor),
                 LegendRow.Gradient(rateLabel, "Low", "High", 0, c.m_negativeColor, c.m_targetColor),
-                LegendRow.Gradient(Locale.Get("INFO_EDUCATION_COVERAGE"), "Poor", "Good", 0, cov.m_badCoverage, cov.m_goodCoverage),
+                LegendRow.Gradient("Road coverage", "Poor", "Good", 0, cov.m_badCoverage, cov.m_goodCoverage),
             };
         }
 
@@ -853,17 +856,23 @@ namespace CitiesSkylinesAI
             return lines.ToArray();
         }
 
-        private static LegendRow[] HealthLegend()
+        private static LegendRow[] HealthLegend(InfoManager.SubInfoMode subMode)
         {
             InfoProperties.ModeProperties c = ModeColours(InfoManager.InfoMode.Health);
             CoverageProperties cov = Singleton<CoverageManager>.instance.m_properties;
-            string buildings = Locale.Get("INFO_HEALTH_BUILDINGS");
+            string buildings = subMode == InfoManager.SubInfoMode.WaterPower
+                ? "Deathcare buildings"
+                : subMode == InfoManager.SubInfoMode.WindPower
+                    ? "Childcare buildings"
+                    : subMode == InfoManager.SubInfoMode.PipeWater
+                        ? "Eldercare buildings"
+                        : "Healthcare buildings";
             return new[]
             {
                 LegendRow.Swatch(buildings, Locale.Get("INFO_ACTIVE"), c.m_activeColor),
                 LegendRow.Swatch(buildings, Locale.Get("INFO_INACTIVE"), c.m_inactiveColor),
-                LegendRow.Gradient(Locale.Get("INFO_HEALTH_HEALTH"), "Low", "High", 6, c.m_negativeColor, c.m_targetColor),
-                LegendRow.Gradient(Locale.Get("INFO_HEALTH_COVERAGE"), "Poor", "Good", 0, cov.m_badCoverage, cov.m_goodCoverage),
+                LegendRow.Gradient("Buildings (health)", "Low", "High", 6, c.m_negativeColor, c.m_targetColor),
+                LegendRow.Gradient("Road coverage", "Poor", "Good", 0, cov.m_badCoverage, cov.m_goodCoverage),
             };
         }
 
@@ -873,8 +882,8 @@ namespace CitiesSkylinesAI
             InfoProperties.ModeProperties c = properties.m_modeProperties[(int)InfoManager.InfoMode.Wind];
             return new[]
             {
-                LegendRow.Gradient(Locale.Get("INFO_WIND_TITLE"), Locale.Get("INFO_WIND_CALM"), Locale.Get("INFO_WIND_STRONG"), 0, c.m_negativeColor, c.m_targetColor),
-                LegendRow.Gradient(Locale.Get("INFO_WIND_BUILDINGS"), "Low", "High", 6, properties.m_neutralColor, c.m_activeColor),
+                LegendRow.Gradient("Wind strength (terrain)", Locale.Get("INFO_WIND_CALM"), Locale.Get("INFO_WIND_STRONG"), 6, properties.m_neutralColor, c.m_activeColor),
+                LegendRow.Gradient(Locale.Get("INFO_WIND_BUILDINGS"), "Low", "High", 0, c.m_negativeColor, c.m_targetColor),
             };
         }
 
@@ -893,7 +902,7 @@ namespace CitiesSkylinesAI
             InfoProperties.ModeProperties c = ModeColours(InfoManager.InfoMode.Traffic);
             return new[]
             {
-                LegendRow.Gradient(Locale.Get("INFO_TRAFFIC_TITLE"), "Flowing", "Congested", 0, c.m_targetColor, c.m_negativeColor),
+                LegendRow.Gradient("Roads (traffic)", "Flowing", "Congested", 0, c.m_targetColor, c.m_negativeColor),
             };
         }
 
@@ -1127,8 +1136,8 @@ namespace CitiesSkylinesAI
             {
                 LegendRow.Swatch(stations, Locale.Get("INFO_ACTIVE"), c.m_activeColor),
                 LegendRow.Swatch(stations, Locale.Get("INFO_INACTIVE"), c.m_inactiveColor),
-                LegendRow.Gradient(Locale.Get("INFO_FIRE_SAFETY"), "Low", "High", 0, c.m_targetColor, c.m_negativeColor),
-                LegendRow.Gradient(Locale.Get("INFO_FIRE_COVERAGE"), "Poor", "Good", 0, cov.m_badCoverage, cov.m_goodCoverage),
+                LegendRow.Gradient("Buildings (fire hazard)", "Low", "High", 0, c.m_targetColor, c.m_negativeColor),
+                LegendRow.Gradient("Road coverage", "Poor", "Good", 0, cov.m_badCoverage, cov.m_goodCoverage),
             };
         }
 
@@ -1153,8 +1162,8 @@ namespace CitiesSkylinesAI
             {
                 LegendRow.Swatch(buildings, Locale.Get("INFO_ACTIVE"), c.m_activeColor),
                 LegendRow.Swatch(buildings, Locale.Get("INFO_INACTIVE"), c.m_inactiveColor),
-                LegendRow.Gradient(Locale.Get("INFO_CRIMERATE_RATELEGEND"), "Low", "High", 0, c.m_targetColor, c.m_negativeColor),
-                LegendRow.Gradient(Locale.Get("INFO_CRIMERATE_COVERAGE"), "Poor", "Good", 0, cov.m_badCoverage, cov.m_goodCoverage),
+                LegendRow.Gradient("Buildings (crime)", "Low", "High", 0, c.m_targetColor, c.m_negativeColor),
+                LegendRow.Gradient("Road coverage", "Poor", "Good", 0, cov.m_badCoverage, cov.m_goodCoverage),
             };
         }
 
@@ -1324,8 +1333,8 @@ namespace CitiesSkylinesAI
             {
                 LegendRow.Swatch(buildings, Locale.Get("INFO_ACTIVE"), c.m_activeColor),
                 LegendRow.Swatch(buildings, Locale.Get("INFO_INACTIVE"), c.m_inactiveColor),
-                LegendRow.Gradient(Locale.Get("INFO_ENTERTAINMENT_TITLE"), "Low", "High", 0, c.m_negativeColor, c.m_targetColor),
-                LegendRow.Gradient("Coverage", "Poor", "Good", 0, cov.m_badCoverage, cov.m_goodCoverage),
+                LegendRow.Gradient("Buildings (leisure)", "Low", "High", 0, c.m_negativeColor, c.m_targetColor),
+                LegendRow.Gradient("Road coverage", "Poor", "Good", 0, cov.m_badCoverage, cov.m_goodCoverage),
             };
         }
 
