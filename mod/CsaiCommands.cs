@@ -194,7 +194,7 @@ namespace CitiesSkylinesAI
 
             float span = Mathf.Max(maxX - minX, maxZ - minZ);
             float width = hasElevation
-                ? Mathf.Max(180f, span * 1.65f + maxAbsElev * 2.5f)
+                ? Mathf.Max(150f, span * 1.35f + maxAbsElev * 2.0f)
                 : Mathf.Max(160f, span * 1.55f);
 
             network.Info.m_netAI.GetPlacementInfoMode(out InfoManager.InfoMode mode, out InfoManager.SubInfoMode subMode, minElev);

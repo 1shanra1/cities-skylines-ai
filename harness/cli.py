@@ -376,12 +376,12 @@ underground as a tunnel. Check it first with --preview.
 
 --preview --out FILE.png (optional)
   Saves a screenshot showing the game's own native 3D ghost preview (blue when
-  valid, red when blocked, orange for demolished buildings), auto-framed around
-  the planned network. Flat ground builds default to a straight-down 90° view
-  with a coordinate grid; bridges, ramps and tunnels default to a 40° side-on
-  3D view (and switch to the underground view for tunnels). Override the camera
-  with --tilt and --rotation if needed. Plain --preview without --out stays
-  fast and text-only.
+  valid on the surface, green in underground or utility views, red when blocked,
+  orange for demolished buildings), auto-framed around the planned network. Flat
+  ground builds default to a straight-down 90° view with a coordinate grid;
+  bridges, ramps and tunnels default to a 40° side-on 3D view (and switch to
+  the underground view for tunnels). Override the camera with --tilt and
+  --rotation if needed. Plain --preview without --out stays fast and text-only.
 
 Each end snaps the way a player's click does:
   - a point on an existing junction joins that junction (and matches its height)

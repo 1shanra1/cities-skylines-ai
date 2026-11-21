@@ -278,8 +278,9 @@ def network_preview_image_lines(image: Path, answer: dict) -> list[str]:
             f"It looks at ({area.centre_x:.0f}, {area.centre_z:.0f}) facing {facing(rotation)}, tilted {tilt:.0f}° down. "
             f"About {area.width:.0f} m of ground fits across the middle."
         )
-    overlay_note = "The game's native 3D preview overlay is shown (blue valid, red blocked, orange demolished)."
     info_mode = answer.get("preview_info_mode") or ""
+    valid_colour = "green" if info_mode else "blue"
+    overlay_note = f"The game's native 3D preview overlay is shown ({valid_colour} valid, red blocked, orange demolished)."
     if info_mode == "Underground":
         overlay_note += " Underground view is active."
     elif info_mode:
