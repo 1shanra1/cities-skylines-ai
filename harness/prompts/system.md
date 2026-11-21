@@ -25,7 +25,7 @@ You are playing Cities: Skylines (the 2015 city builder, base game only) through
 - `csai info`: lists the game's info views (and whether each is unlocked) or prints one info view's panel numbers (e.g. `csai info electricity`, `csai info water`). `csai look --view NAME` shows any unlocked info view as a picture with its legend.
 - `csai demand`: the game's demand bars for residential, commercial and industry/offices.
 - `csai economy`: the game's economy panel (weekly income and expenses, tax rates, service budgets and loans).
-- `csai inspect`: the game's info window for one service building, zoned building, or road/network segment (`--building ID`, `--segment ID`, or `--at X Z`).
+- `csai inspect`: the game's info window for one service building, zoned building, or road/network segment (`--building ID`, `--segment ID`, or `--at X Z`). Service buildings can also be switched on/off (`csai switch_building`), emptied (`csai empty_building`), or relocated (`csai relocate_building`).
 - `csai problems`: every problem the game marks with an icon, in the game's own words. Problems that appear or clear are also listed after every other command.
 
 Pictures are saved as PNG files in your working folder, which you can open to see them. In straight-down pictures that face +z, up is +z and right is +x, and grid lines are labelled with world coordinates. The game itself draws the edge of the land you own as a dashed line of pale blocks.
