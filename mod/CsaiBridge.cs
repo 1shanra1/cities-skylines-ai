@@ -68,6 +68,16 @@ namespace CitiesSkylinesAI
                 at: arguments.Point(1),
                 rotation: arguments.Text(3) == "auto" ? (float?)null : arguments.Number(3),
                 previewOnly: arguments.Flag(4, "preview", "build")) },
+            { "bulldoze_at", arguments => CsaiCommands.BulldozeAt(
+                at: arguments.Point(0),
+                layer: arguments.Choice<BulldozeLayer>(2),
+                previewOnly: arguments.Flag(3, "preview", "bulldoze")) },
+            { "bulldoze_segment", arguments => CsaiCommands.BulldozeSegment(
+                id: arguments.Integer(0),
+                previewOnly: arguments.Flag(1, "preview", "bulldoze")) },
+            { "bulldoze_building", arguments => CsaiCommands.BulldozeBuilding(
+                id: arguments.Integer(0),
+                previewOnly: arguments.Flag(1, "preview", "bulldoze")) },
         };
 
         private const int PortAttempts = 25;

@@ -21,10 +21,7 @@ class Collision:
     z: float
 
     def describe(self) -> str:
-        where = f"({self.x:.1f}, {self.z:.1f})"
-        if self.kind == "building":
-            return f"{self.name} {where}"
-        return f"{self.name} {self.kind} {self.id} {where}"
+        return f"{self.name} {self.kind} {self.id} ({self.x:.1f}, {self.z:.1f})"
 
 
 def parse_collisions(rows: list[str]) -> list[Collision]:

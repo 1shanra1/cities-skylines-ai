@@ -28,6 +28,14 @@ namespace CitiesSkylinesAI
             return number;
         }
 
+        public int Integer(int position)
+        {
+            string text = Text(position);
+            if (!int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int number))
+                throw new ArgumentException($"argument {position + 1} should be a whole number, not '{text}'");
+            return number;
+        }
+
         public Vector2 Point(int position)
         {
             return new Vector2(Number(position), Number(position + 1));

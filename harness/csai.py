@@ -4,11 +4,12 @@ import socket
 import sys
 from pathlib import Path
 
-from network_lines import CONTINUES_OUTSIDE, Line, NetworkGraph, parse_junctions, parse_segments
 from build_menu import BuildingType, details, front_heading, game_rotation, parse_building_types
-from problems import changes, full_list, last_reported, parse_problems, remember
+from cli import FACING_POSITIVE_Z, STRAIGHT_DOWN, parse_arguments
 from collisions import collision_lines
 from map_grid import TILE_METRES, GroundArea, append_legend, buildable_area, draw_grid, draw_tiles, tiles_from
+from network_lines import CONTINUES_OUTSIDE, Line, NetworkGraph, parse_junctions, parse_segments
+from problems import changes, full_list, last_reported, parse_problems, remember
 from zone_blocks import LETTER_BY_ZONE_CODE, NO_CELL, UNZONED, UNZONED_CODE, ZoneBlock, heading, parse_blocks, snapped_far_corner
 
 MOD_ADDRESS = ("127.0.0.1", 47800)
@@ -20,9 +21,6 @@ SNAP_NOTICE_DISTANCE = 0.5
 MOST_ITEMS_LISTED = 30
 CONTINUES_LABEL = "…"
 SCREENSHOT_REPLY_TIMEOUT_SECONDS = 40
-STRAIGHT_DOWN = 90.0
-DEFAULT_PIXELS = 1536
-FACING_POSITIVE_Z = 0.0
 PLAIN = "plain"
 ZONES = "zones"
 ELECTRICITY = "electricity"
@@ -442,307 +440,97 @@ def place_building(arguments: argparse.Namespace) -> str:
     return "\n".join(lines)
 
 
+def bulldoze(arguments: argparse.Namespace) -> str:
+    answer = send_bulldoze(arguments)
+    if not answer["found"]:
+        message = nothing_to_bulldoze(arguments)
+        if arguments.preview and arguments.at:
+            return message
+        raise GameError(message)
+
+    target = bulldoze_target(answer)
+    if answer["errors"]:
+        return bulldoze_refusal(target, answer["errors"], arguments.preview)
+
+    refund = format_money(answer["refund_cents"])
+    if arguments.preview:
+        return f"Preview: would bulldoze {target}. Refund: {refund}. Nothing was bulldozed."
+    return f"Bulldozed {target}. Refund: {refund}."
+
+
+def send_bulldoze(arguments: argparse.Namespace) -> dict:
+    mode = "preview" if arguments.preview else "bulldoze"
+    if arguments.at:
+        return send("bulldoze_at", *arguments.at, arguments.layer or "surface", mode)
+    if arguments.segment is not None:
+        return send("bulldoze_segment", arguments.segment, mode)
+    return send("bulldoze_building", arguments.building, mode)
+
+
+def nothing_to_bulldoze(arguments: argparse.Namespace) -> str:
+    if arguments.segment is not None:
+        return f"There is no network segment {arguments.segment}."
+    if arguments.building is not None:
+        return f"There is no building {arguments.building}."
+    layer = arguments.layer or "surface"
+    where = format_point(*arguments.at)
+    if layer == "surface":
+        return f"Nothing to bulldoze at {where}."
+    return f"Nothing to bulldoze at {where} on the {layer} layer."
+
+
+def bulldoze_target(answer: dict) -> str:
+    where = format_point(answer["x"], answer["z"])
+    if answer["secondary_id"]:
+        label = f"segments {answer['id']} and {answer['secondary_id']}"
+    else:
+        label = f"{answer['kind']} {answer['id']}"
+    return f"{answer['name']} ({label}) at {where}"
+
+
+def bulldoze_refusal(target: str, errors: list[str], preview: bool) -> str:
+    reasons = "; ".join(errors)
+    if preview:
+        return f"Preview: {target}.\nThe game would refuse it: {reasons}"
+    raise GameError(f"Did not bulldoze {target}.\nThe game refused it: {reasons}")
+
+
 def table(headings: list[str], rows: list[list[str]]) -> list[str]:
     widths = [max(len(cell) for cell in column) for column in zip(headings, *rows)]
     return ["  " + "  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in [headings, *rows]]
 
 
-FIND_GUIDE = """\
-List the roads, pipes, power lines, tracks and junctions in a square area of
-the map. It takes the same --centre and --width as csai look, so you can list
-exactly what a picture shows.
-
-lines (the default)
-  Pieces of the same network that simply continue into each other are joined
-  into one line. A line ends wherever three or more pieces meet, the network
-  ends, or its type, level, direction or lane count changes. A line is
-  followed to its real ends even outside the area, so the same line has the
-  same id and length in every search.
-  id         the id of the line's lowest-numbered segment
-  type       the game's name for it
-  level      ground, raised (bridge or elevated) or tunnel
-  direction  one-way or two-way; - for networks without traffic lanes
-  lanes      traffic lanes in both directions together
-  ends       its two end junctions. On a one-way line, A → B means traffic
-             moves from A to B; on a two-way line they're joined by —.
-             … means the line goes on further than this list follows it.
-  length     along the line, in metres
-
-segments (--segments)
-  Every piece separately, with its own id, in the same columns. Use these ids
-  when you need to act on one piece of a longer line.
-
-junctions
-  Every junction named in the ends column, with its position and how many
-  pieces of network meet there. A junction where a line simply continues is
-  inside the line and not listed; --segments lists every junction.
-
-Anything touching the area is listed, owned or not. At most 30 entries are
-shown, nearest the centre first; the output says how many more there are."""
-
-
-ZONES_GUIDE = """\
-List the zone blocks in a square area of the map. It takes the same --centre
-and --width as csai look; csai look --zones shows the same cells as a picture.
-
-Roads that allow zoning have blocks of cells along their sides. A cell is an
-8 m square. A block is up to 8 cells along the road and 4 cells deep.
-
-  id              the block's id
-  road            the road segment it belongs to (an id from csai find --segments)
-  first cell      the centre of the block's first cell: the one at the start
-                  of the block, next to the road
-  along           the direction the block runs along the road, as a heading
-                  (0 is +z, 90 is +x, 180 is -z, 270 is -x)
-  outward         the direction away from the road
-  cells           one group of 4 cells for each step of 8 m along the road,
-                  in order. Within a group the first cell is next to the road
-                  and the last is 24 m further out.
-  with buildings  how many of its cells have a building on them
-
-Each cell is a letter for its zone type (csai zone_types lists them), . for
-unzoned, or - where the block has no cell the game lets you zone. A - can be
-a place where something else stands or where another block's cell takes the
-spot.
-
-Anything touching the area is listed, owned or not, and each block is listed
-whole. At most 30 blocks are shown, nearest the centre first."""
-
-
-ZONE_GUIDE = """\
-Zone cells the way the game's zoning tool does: with a rectangle, like
-dragging the mouse, or with a fill, like the fill click. csai zones lists the
-cells and csai look --zones shows them.
-
---from X Z --to X Z
-  The start snaps to the centre of the nearest cell. The rectangle follows
-  that cell's grid in whole cells, to the cell nearest --to, and every cell
-  whose centre falls inside it is zoned, whichever block it belongs to.
---fill X Z
-  Starting from the cell under the point, it zones the connected cells that
-  have the same zone as that cell, on grids lined up with it, up to 256 m
-  away along the grid. When the start cell has no building, cells with
-  buildings are left out.
-
-The game only changes cells that are unzoned, unless the type is De-Zone. To
-change a cell from one zone type to another, zone it as De-Zone first.
-
-The output gives where the zoning started and how many cells changed.
-
-Examples:
-  csai zone "<a zone type>" --from 100 -300 --to 140 -260
-  csai zone "<a zone type>" --fill 100 -300"""
-
-
-PROBLEMS_GUIDE = """\
-List the problems the game marks with icons over buildings, road segments and
-junctions, in the game's own words, grouped by problem and then by street.
-Something that isn't on a street is grouped under its own name instead, such
-as the name of the building or network. Each problem has one of the game's
-three severities: normal, major or fatal.
-
-After every other csai command, problems that appeared or cleared since your
-previous command are listed at the end of its output."""
-
-
-PLACE_BUILDING_GUIDE = """\
-Place one building from the build menu, or check it first with --preview.
-csai building_types lists the buildings and how each one is placed.
-
---at X Z
-  The point on the ground where you want it, like the point under the mouse.
-  How the game uses that point depends on the building:
-  - next to a road: it snaps onto the zone grid beside a road near the point
-    and faces the road
-  - on a shore: it moves onto the shore near the point and lines up with it
-  - anything else stays where you put it
---rotation DEGREES
-  The direction the building's front faces, as a heading: 0 is +z, 90 is +x,
-  180 is -z, 270 is -x. Only for buildings the game lets you rotate; for the
-  rest the game sets the direction. A building that snaps onto a shore lines
-  up with the shore instead. Default 0.
-
-The output gives the final position, the direction the front faces and the
-cost. If the game refuses, it gives the game's own reason.
-
-Like a player's build, it demolishes ordinary buildings in its way, such as
-houses, shops and factories that grew on zones; the output lists them. Anything
-else in its way makes the game refuse, and the output names what is in the
-way.
-
-Example:
-  csai place_building "<a building>" --at 100 -300 --preview"""
-
-
-BUILD_NETWORK_GUIDE = """\
-Build one straight piece of road, pipe, power line or other network between two
-points, or check it first with --preview.
-
-Each end snaps the way a player's click does:
-  - a point on an existing junction joins that junction
-  - a point on an existing road joins that road, splitting it into two
-  - a point at the edge of the map becomes an outside connection
-  - anywhere else, the end stays where you put it
-The output gives each end's final position, says what it joined, and notes
-when it moved from the point you gave.
-
-Only the two ends join other networks. A piece that crosses another road
-partway along is refused, the same as in the game.
-
-Like a player's build, it demolishes ordinary buildings in its way, such as
-houses, shops and factories that grew on zones; the output lists them. Anything
-else in its way makes the game refuse, and the output names what is in the
-way.
-
-The game checks every build. If it refuses, the output gives the game's own
-reason, such as a steep slope or a collision.
-
-Example:
-  csai build_network "Two-Lane Road" --from 100 -300 --to 300 -300 --preview"""
-
-
-LOOK_GUIDE = """\
-Save a square picture of part of the map as a PNG, then open it to look at it.
-
-Choose what the picture shows:
-  --centre X Z     the ground point in the middle of the picture
-  --width METRES   how much ground fits across the picture at that point.
-                   One map tile is 1920 m; around 200 m shows a junction and
-                   the buildings next to it.
-  --tilt DEGREES   90 looks straight down (the default). Lower values tip the
-                   camera toward the horizon, the way a player tilts it.
-  --rotation DEGREES
-                   the way the camera faces: 0 faces +z (the default),
-                   90 faces +x, 180 faces -z, 270 faces -x.
-  --zones          the zone grid, the way the game draws it while the
-                   zoning tool is open
-  --electricity    the game's electricity view, the one the game opens
-                   while the power line tool is selected
-  --water          the game's water view, the one the game opens while the
-                   water pipe tool is selected
-The --zones, --electricity and --water pictures carry a legend strip below
-the map.
-
-Straight-down pictures facing +z have up = +z and right = +x, and carry a grid
-labelled with world coordinates, so you can read positions off them. Any other
-angle has no grid, because perspective makes distances uneven.
-
-Examples:
-  csai look --centre 0 0 --width 1920
-  csai look --centre 400 -150 --width 200
-  csai look --centre 400 -150 --width 300 --tilt 40 --rotation 90"""
-
-
-def parse_arguments() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="csai", description="Play Cities: Skylines.")
-    commands = parser.add_subparsers(dest="command", required=True)
-
-    commands.add_parser("stats", help="in-game date, population and money").set_defaults(handler=stats)
-
-    advance = commands.add_parser("advance_time", help="let game time pass, then pause again")
-    advance.add_argument("days", type=float, help="game days to run, for example 7")
-    advance.set_defaults(handler=advance_time)
-
-    lookup = commands.add_parser("find", help="list the networks and junctions in an area",
-                                 description=FIND_GUIDE, formatter_class=argparse.RawDescriptionHelpFormatter)
-    lookup.add_argument("--centre", nargs=2, type=float, metavar=("X", "Z"), default=[0.0, 0.0], help="centre of the area")
-    lookup.add_argument("--width", type=float, default=1920.0, metavar="METRES", help="width of the square area, in metres")
-    lookup.add_argument("--segments", action="store_true", help="list every segment instead of joined lines")
-    lookup.set_defaults(handler=find)
-
-    overview = commands.add_parser("map", help="save a picture of the whole buildable area with your tiles marked")
-    overview.add_argument("--pixels", type=int, default=DEFAULT_PIXELS, help="picture width and height in pixels")
-    overview.add_argument("--out", type=Path, default=Path("map.png"), help="where to save the PNG")
-    overview.set_defaults(handler=map_overview)
-
-    commands.add_parser("network_types", help="list the roads, pipes and other networks, unlocked and locked").set_defaults(handler=network_types)
-
-    network = commands.add_parser("build_network", help="build one straight road, pipe, power line or other network",
-                                  description=BUILD_NETWORK_GUIDE, formatter_class=argparse.RawDescriptionHelpFormatter)
-    network.add_argument("type", help="the network's name as the game shows it, for example 'Two-Lane Road'. csai network_types lists them")
-    network.add_argument("--from", dest="start", nargs=2, type=float, metavar=("X", "Z"), required=True, help="start point in world coordinates")
-    network.add_argument("--to", dest="end", nargs=2, type=float, metavar=("X", "Z"), required=True, help="end point in world coordinates")
-    network.add_argument("--preview", action="store_true", help="report cost and problems without building")
-    network.set_defaults(handler=build_network)
-
-    view = commands.add_parser("look", help="save a picture of part of the map, from straight above or at an angle",
-                               description=LOOK_GUIDE, formatter_class=argparse.RawDescriptionHelpFormatter)
-    view.add_argument("--centre", nargs=2, type=float, metavar=("X", "Z"), default=[0.0, 0.0], help="ground point in the middle of the picture")
-    view.add_argument("--width", type=float, default=1920.0, metavar="METRES", help="ground across the picture, in metres")
-    view.add_argument("--tilt", type=float, default=STRAIGHT_DOWN, metavar="DEGREES", help="90 is straight down")
-    view.add_argument("--rotation", type=float, default=FACING_POSITIVE_Z, metavar="DEGREES", help="0 faces +z, 90 faces +x")
-    view.add_argument("--pixels", type=int, default=DEFAULT_PIXELS, help="picture width and height in pixels")
-    view.add_argument("--out", type=Path, default=Path("look.png"), help="where to save the PNG")
-    view.add_argument("--no-grid", action="store_true", help="leave out the coordinate grid")
-    overlays = view.add_mutually_exclusive_group()
-    overlays.add_argument("--zones", action="store_true", help="show the zone grid, as the game does while zoning")
-    overlays.add_argument("--electricity", action="store_true", help="show the game's electricity view")
-    overlays.add_argument("--water", action="store_true", help="show the game's water view")
-    view.set_defaults(handler=look)
-
-    menu = commands.add_parser("building_types", help="list the buildings in the build menu, unlocked and locked")
-    menu.add_argument("name", nargs="?", help="show one building's full description")
-    menu.set_defaults(handler=building_types)
-
-    placing = commands.add_parser("place_building", help="place one building from the build menu",
-                                  description=PLACE_BUILDING_GUIDE, formatter_class=argparse.RawDescriptionHelpFormatter)
-    placing.add_argument("type", help="the building's name as the game shows it. csai building_types lists them")
-    placing.add_argument("--at", nargs=2, type=float, metavar=("X", "Z"), required=True, help="where to place it")
-    placing.add_argument("--rotation", type=float, metavar="DEGREES", help="heading the front faces, for buildings you can rotate")
-    placing.add_argument("--preview", action="store_true", help="report cost and problems without building")
-    placing.set_defaults(handler=place_building)
-
-    trouble = commands.add_parser("problems", help="list every problem icon in the city, grouped by problem and street",
-                                  description=PROBLEMS_GUIDE, formatter_class=argparse.RawDescriptionHelpFormatter)
-    trouble.add_argument("--centre", nargs=2, type=float, metavar=("X", "Z"), help="only list problems in this area")
-    trouble.add_argument("--width", type=float, default=1920.0, metavar="METRES", help="width of the square area, in metres")
-    trouble.set_defaults(handler=problems)
-
-    commands.add_parser("electricity", help="the numbers on the game's electricity view panel",
-                        description="Print the numbers the game shows on its electricity view panel, in the game's own words. "
-                                    "csai look --electricity shows the same view as a picture.").set_defaults(handler=electricity)
-
-    commands.add_parser("water", help="the numbers on the game's water view panel",
-                        description="Print the numbers the game shows on its water view panel, in the game's own words. "
-                                    "csai look --water shows the same view as a picture.").set_defaults(handler=water)
-
-    commands.add_parser("demand", help="the game's residential, commercial and industry or office demand bars",
-                        description="Print the game's three zone demand bars: the text the game shows when you point at "
-                                    "each bar, and how full the bar is, from 0 to 100.").set_defaults(handler=demand)
-
-    commands.add_parser("zone_types", help="list the zone types, unlocked and locked").set_defaults(handler=zone_types)
-
-    blocks = commands.add_parser("zones", help="list the zone blocks and their cells in an area",
-                                 description=ZONES_GUIDE, formatter_class=argparse.RawDescriptionHelpFormatter)
-    blocks.add_argument("--centre", nargs=2, type=float, metavar=("X", "Z"), default=[0.0, 0.0], help="centre of the area")
-    blocks.add_argument("--width", type=float, default=1920.0, metavar="METRES", help="width of the square area, in metres")
-    blocks.set_defaults(handler=zones)
-
-    zoning = commands.add_parser("zone", help="zone cells with a rectangle or a fill",
-                                 description=ZONE_GUIDE, formatter_class=argparse.RawDescriptionHelpFormatter)
-    zoning.add_argument("type", help="the zone type's name as the game shows it. csai zone_types lists them")
-    zoning.add_argument("--from", dest="start", nargs=2, type=float, metavar=("X", "Z"), help="where the rectangle starts")
-    zoning.add_argument("--to", dest="end", nargs=2, type=float, metavar=("X", "Z"), help="where the rectangle ends")
-    zoning.add_argument("--fill", nargs=2, type=float, metavar=("X", "Z"), help="fill from the cell at this point")
-    zoning.set_defaults(handler=zone)
-
-    arguments = parser.parse_args()
-    if arguments.command == "zone" and bool(arguments.fill) == bool(arguments.start or arguments.end):
-        parser.error("zone takes either --from and --to, or --fill")
-    if arguments.command == "zone" and not arguments.fill and not (arguments.start and arguments.end):
-        parser.error("a rectangle needs both --from and --to")
-    return arguments
+COMMANDS = {
+    "stats": stats,
+    "map": map_overview,
+    "look": look,
+    "find": find,
+    "zones": zones,
+    "problems": problems,
+    "electricity": electricity,
+    "water": water,
+    "demand": demand,
+    "advance_time": advance_time,
+    "network_types": network_types,
+    "build_network": build_network,
+    "building_types": building_types,
+    "place_building": place_building,
+    "bulldoze": bulldoze,
+    "zone_types": zone_types,
+    "zone": zone,
+}
 
 
 def main() -> int:
     arguments = parse_arguments()
+    handler = COMMANDS[arguments.command]
     exit_code = 0
     try:
-        print(arguments.handler(arguments))
+        print(handler(arguments))
     except GameError as error:
         print(f"Error: {error}", file=sys.stderr)
         exit_code = 1
-    if arguments.handler is not problems:
+    if handler is not problems:
         report_problem_changes()
     return exit_code
 

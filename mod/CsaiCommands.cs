@@ -186,6 +186,40 @@ namespace CitiesSkylinesAI
             });
         }
 
+        public static string BulldozeAt(Vector2 at, BulldozeLayer layer, bool previewOnly)
+        {
+            return CsaiSimulationThread.Run(() => FormatBulldoze(CsaiBulldozer.At(at, layer, previewOnly), previewOnly));
+        }
+
+        public static string BulldozeSegment(int id, bool previewOnly)
+        {
+            if (id <= 0 || id > ushort.MaxValue)
+                return CsaiJson.Ok("found", false, "bulldozed", false, "kind", "", "id", 0, "secondary_id", 0, "name", "", "x", 0.0, "z", 0.0, "refund_cents", 0, "errors", new string[0]);
+            return CsaiSimulationThread.Run(() => FormatBulldoze(CsaiBulldozer.Segment((ushort)id, previewOnly), previewOnly));
+        }
+
+        public static string BulldozeBuilding(int id, bool previewOnly)
+        {
+            if (id <= 0 || id > ushort.MaxValue)
+                return CsaiJson.Ok("found", false, "bulldozed", false, "kind", "", "id", 0, "secondary_id", 0, "name", "", "x", 0.0, "z", 0.0, "refund_cents", 0, "errors", new string[0]);
+            return CsaiSimulationThread.Run(() => FormatBulldoze(CsaiBulldozer.Building((ushort)id, previewOnly), previewOnly));
+        }
+
+        private static string FormatBulldoze(BulldozeOutcome outcome, bool previewOnly)
+        {
+            return CsaiJson.Ok(
+                "found", outcome.Found,
+                "bulldozed", !previewOnly && outcome.Succeeded,
+                "kind", outcome.Kind,
+                "id", (int)outcome.Id,
+                "secondary_id", (int)outcome.SecondaryId,
+                "name", outcome.Name,
+                "x", (double)outcome.Position.x,
+                "z", (double)outcome.Position.z,
+                "refund_cents", outcome.RefundCents,
+                "errors", outcome.Errors);
+        }
+
         private static string StallReason()
         {
             return CsaiClock.IsHeldByPopUp
