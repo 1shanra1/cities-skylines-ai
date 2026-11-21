@@ -211,6 +211,214 @@ namespace CitiesSkylinesAI
             };
         }
 
+        public static string UpgradeNetworkById(
+            string type,
+            int id,
+            bool wholeLine,
+            bool previewOnly,
+            string previewOutPath = "",
+            float? previewTilt = null,
+            float? previewRotation = null,
+            int previewPixels = 1536)
+        {
+            if (id <= 0 || id > ushort.MaxValue)
+                return CsaiJson.Ok("found", false);
+            return RunUpgradeNetwork(
+                type,
+                targetInfo => CsaiNetworkUpgrader.PlanById(targetInfo, (ushort)id, wholeLine),
+                previewOnly,
+                previewOutPath,
+                previewTilt,
+                previewRotation,
+                previewPixels);
+        }
+
+        public static string UpgradeNetworkAt(
+            string type,
+            Vector2 at,
+            TargetLayer layer,
+            bool previewOnly,
+            string previewOutPath = "",
+            float? previewTilt = null,
+            float? previewRotation = null,
+            int previewPixels = 1536)
+        {
+            return RunUpgradeNetwork(
+                type,
+                targetInfo => CsaiNetworkUpgrader.PlanAt(targetInfo, at, layer),
+                previewOnly,
+                previewOutPath,
+                previewTilt,
+                previewRotation,
+                previewPixels);
+        }
+
+        private static string RunUpgradeNetwork(
+            string type,
+            Func<NetInfo, UpgradePlan> planFactory,
+            bool previewOnly,
+            string previewOutPath,
+            float? previewTilt,
+            float? previewRotation,
+            int previewPixels)
+        {
+            bool captureImage = !string.IsNullOrEmpty(previewOutPath);
+            if (captureImage && !previewOnly)
+                return CsaiJson.Error("--out can only be used with --preview");
+            if (previewTilt.HasValue && (previewTilt.Value <= 0f || previewTilt.Value > 90f))
+                return CsaiJson.Error("tilt must be above 0 and at most 90 degrees");
+            if (captureImage && previewPixels <= 0)
+                return CsaiJson.Error("pixels must be greater than 0");
+
+            UpgradePlan plan = default;
+            UpgradeOutcome outcome = default;
+            CsaiSimulationThread.Run(() =>
+            {
+                NetInfo targetInfo = CsaiNetworks.Find(type);
+                plan = planFactory(targetInfo);
+                if (!plan.Found)
+                    return 0;
+                outcome = previewOnly ? CsaiNetworkUpgrader.Preview(plan) : CsaiNetworkUpgrader.Execute(plan);
+                if (captureImage)
+                    CsaiCollisions.ApplyMasks(outcome.CollidingBuildingsMask, outcome.CollidingSegmentsMask);
+                return 0;
+            });
+
+            if (!plan.Found)
+                return CsaiJson.Ok("found", false);
+
+            CameraView previewView = default;
+            string previewInfoMode = "";
+            if (captureImage && plan.Steps.Length > 0)
+            {
+                previewView = FrameUpgradePreview(plan, previewTilt, previewRotation);
+                previewInfoMode = previewView.InfoMode == InfoManager.InfoMode.None ? "" : previewView.InfoMode.ToString();
+                NetworkPreviewSpec[] specs = new NetworkPreviewSpec[plan.Steps.Length];
+                for (int i = 0; i < plan.Steps.Length; i++)
+                {
+                    UpgradeStep step = plan.Steps[i];
+                    specs[i] = new NetworkPreviewSpec
+                    {
+                        Info = step.EffectiveInfo,
+                        Start = step.Start,
+                        Middle = step.Middle,
+                        End = step.End,
+                        Curved = false,
+                        HasErrors = !outcome.Succeeded,
+                        Invert = step.Invert,
+                    };
+                }
+                CsaiPreviewOverlay.Show(specs);
+                try
+                {
+                    CsaiMainThread.RunOverFrames(CsaiScreenshot.Capture(previewView, previewPixels, previewOutPath));
+                }
+                finally
+                {
+                    CsaiPreviewOverlay.Clear();
+                    CsaiSimulationThread.Run(() =>
+                    {
+                        ToolController controller = Singleton<ToolManager>.instance.m_properties;
+                        if (controller != null)
+                            controller.ClearColliding();
+                        return 0;
+                    });
+                }
+            }
+
+            return CsaiJson.Ok(
+                "found", true,
+                "upgraded", !previewOnly && outcome.Succeeded,
+                "is_line", plan.IsLine,
+                "street", plan.StreetName,
+                "old_type", plan.OldType,
+                "new_type", plan.TargetInfo.GetLocalizedTitle(),
+                "level", plan.Level,
+                "one_way", plan.TargetIsOneWay,
+                "flow_start", (int)plan.FlowStartJunction,
+                "flow_end", (int)plan.FlowEndJunction,
+                "old_segments", outcome.OldSegmentIds,
+                "new_segments", outcome.NewSegmentIds,
+                "cost_cents", outcome.CostCents,
+                "errors", outcome.Errors,
+                "collisions", outcome.Collisions,
+                "preview_path", captureImage ? previewOutPath : "",
+                "preview_pixels", captureImage ? previewPixels : 0,
+                "preview_centre_x", captureImage ? (double)previewView.TargetX : 0.0,
+                "preview_centre_z", captureImage ? (double)previewView.TargetZ : 0.0,
+                "preview_width", captureImage ? (double)previewView.Width : 0.0,
+                "preview_tilt", captureImage ? (double)previewView.Tilt : 0.0,
+                "preview_rotation", captureImage ? (double)previewView.Rotation : 0.0,
+                "preview_info_mode", previewInfoMode);
+        }
+
+        private static CameraView FrameUpgradePreview(UpgradePlan plan, float? tiltOverride, float? rotationOverride)
+        {
+            float minX = float.MaxValue;
+            float maxX = float.MinValue;
+            float minZ = float.MaxValue;
+            float maxZ = float.MinValue;
+            float minElev = 0f;
+            float maxAbsElev = 0f;
+
+            foreach (UpgradeStep step in plan.Steps)
+            {
+                Vector3[] points = { step.Start.m_position, step.End.m_position };
+                foreach (Vector3 p in points)
+                {
+                    minX = Mathf.Min(minX, p.x);
+                    maxX = Mathf.Max(maxX, p.x);
+                    minZ = Mathf.Min(minZ, p.z);
+                    maxZ = Mathf.Max(maxZ, p.z);
+                }
+                minElev = Mathf.Min(minElev, Mathf.Min(step.Start.m_elevation, step.End.m_elevation));
+                maxAbsElev = Mathf.Max(maxAbsElev, Mathf.Max(Mathf.Abs(step.Start.m_elevation), Mathf.Abs(step.End.m_elevation)));
+            }
+
+            bool hasElevation = maxAbsElev > 0.5f;
+            float tilt = tiltOverride ?? (hasElevation ? 40f : 90f);
+            float rotation;
+            if (rotationOverride.HasValue)
+            {
+                rotation = rotationOverride.Value;
+            }
+            else if (hasElevation)
+            {
+                Vector3 first = plan.Steps[0].Start.m_position;
+                Vector3 last = plan.Steps[plan.Steps.Length - 1].End.m_position;
+                float vx = -(last.z - first.z);
+                float vz = last.x - first.x;
+                if (vz < 0f || (Mathf.Abs(vz) < 1e-3f && vx < 0f))
+                {
+                    vx = -vx;
+                    vz = -vz;
+                }
+                rotation = (Mathf.Atan2(vx, vz) * Mathf.Rad2Deg + 360f) % 360f;
+            }
+            else
+            {
+                rotation = 0f;
+            }
+
+            float span = Mathf.Max(maxX - minX, maxZ - minZ);
+            float width = hasElevation
+                ? Mathf.Max(150f, span * 1.35f + maxAbsElev * 2.0f)
+                : Mathf.Max(160f, span * 1.55f);
+
+            plan.TargetInfo.m_netAI.GetPlacementInfoMode(out InfoManager.InfoMode mode, out InfoManager.SubInfoMode subMode, minElev);
+
+            return new CameraView
+            {
+                TargetX = (minX + maxX) * 0.5f,
+                TargetZ = (minZ + maxZ) * 0.5f,
+                Width = width,
+                Rotation = rotation,
+                Tilt = tilt,
+                InfoMode = mode,
+                InfoSubMode = subMode,
+            };
+        }
+
         public static string MapTiles()
         {
             return CsaiSimulationThread.Run(() => CsaiJson.Ok(

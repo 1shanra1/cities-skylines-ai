@@ -6,6 +6,7 @@ DEFAULT_AREA_WIDTH = 1920.0
 STRAIGHT_DOWN = 90.0
 FACING_POSITIVE_Z = 0.0
 BULLDOZE_LAYERS = ("surface", "pipes", "tunnels")
+UPGRADE_LAYERS = ("surface", "tunnels")
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -86,6 +87,19 @@ def add_action_commands(commands) -> None:
     network.add_argument("--rotation", type=float, metavar="DEGREES", help="camera heading for --preview --out (default: 0° facing +z on ground, broadside for bridges/tunnels)")
     network.add_argument("--pixels", type=int, default=DEFAULT_PIXELS, help="picture width and height in pixels for --preview --out")
 
+    upgrade = add_command(commands, "upgrade_network", "upgrade or downgrade an existing road or network segment or line", UPGRADE_NETWORK_GUIDE)
+    upgrade.add_argument("type", help="the target network's name as the game shows it, for example 'Four-Lane Road'. csai network_types lists them")
+    upgrade_target = upgrade.add_mutually_exclusive_group(required=True)
+    upgrade_target.add_argument("--segment", type=int, metavar="ID", help="one network segment id to upgrade (from csai find --segments)")
+    upgrade_target.add_argument("--line", type=int, metavar="ID", help="line id or any segment id along a continuous line to upgrade together")
+    add_point_arg(upgrade_target, "--at", "ground point on the network segment to upgrade")
+    upgrade.add_argument("--layer", choices=UPGRADE_LAYERS, help="which layer to hit with --at (default: surface)")
+    add_preview_arg(upgrade, "report cost, collisions and demolished buildings without changing anything")
+    upgrade.add_argument("--out", type=Path, metavar="FILE", help="with --preview, save a visual preview PNG showing the game's native 3D ghost overlay")
+    upgrade.add_argument("--tilt", type=float, metavar="DEGREES", help="camera tilt for --preview --out")
+    upgrade.add_argument("--rotation", type=float, metavar="DEGREES", help="camera heading for --preview --out")
+    upgrade.add_argument("--pixels", type=int, default=DEFAULT_PIXELS, help="picture width and height in pixels for --preview --out")
+
     menu = add_command(commands, "building_types", "list the buildings in the build menu, unlocked and locked")
     menu.add_argument("name", nargs="?", help="show one building's full description")
 
@@ -154,7 +168,7 @@ def validate_arguments(parser: argparse.ArgumentParser, arguments: argparse.Name
             parser.error("zone takes either --from and --to, or --fill")
         if not arguments.fill and not (arguments.start and arguments.end):
             parser.error("a rectangle needs both --from and --to")
-    if arguments.command in ("bulldoze", "inspect") and arguments.layer and not arguments.at:
+    if arguments.command in ("bulldoze", "inspect", "upgrade_network") and arguments.layer and not arguments.at:
         parser.error("--layer can only be used with --at")
     if arguments.command == "look" and arguments.tab and not arguments.view:
         parser.error("--tab can only be used with --view")
@@ -163,6 +177,11 @@ def validate_arguments(parser: argparse.ArgumentParser, arguments: argparse.Name
     if arguments.command == "build_network":
         if arguments.elevation is not None and (arguments.start_elevation is not None or arguments.end_elevation is not None):
             parser.error("--elevation cannot be combined with --start-elevation or --end-elevation")
+        if arguments.out is not None and not arguments.preview:
+            parser.error("--out can only be used with --preview")
+        if (arguments.tilt is not None or arguments.rotation is not None) and arguments.out is None:
+            parser.error("--tilt and --rotation can only be used with --preview --out")
+    if arguments.command == "upgrade_network":
         if arguments.out is not None and not arguments.preview:
             parser.error("--out can only be used with --preview")
         if (arguments.tilt is not None or arguments.rotation is not None) and arguments.out is None:
@@ -409,6 +428,31 @@ Examples:
   csai build_network "Two-Lane Road" --from 700 56 --bend 700 -80 --to 850 -80 --preview
   csai build_network "Two-Lane Road" --from 640 120 --to 760 120 --elevation 12 --preview
   csai build_network "Two-Lane Road" --from 700 56 --to 700 -40 --start-elevation 0 --end-elevation 12 --preview"""
+
+
+UPGRADE_NETWORK_GUIDE = """\
+Upgrade or downgrade an existing road or network segment (or a whole continuous
+line) to another compatible type, like the game's Upgrade road tool. Check it
+first with --preview (or --preview --out FILE.png for a visual preview).
+
+Choose the target in one of three ways:
+  --segment ID   upgrade one specific segment (an id from csai find --segments)
+  --line ID      upgrade every segment along a continuous line (an id from
+                 csai find). When upgrading a two-way line to a one-way road,
+                 all segments are oriented in one consistent end-to-end flow.
+  --at X Z       upgrade the segment at that ground point (use --layer tunnels
+                 for underground road or rail tunnels)
+
+Elevation, bridges and tunnels are preserved automatically. Upgrading charges
+only the positive cost difference (downgrades cost ₡0). Widening a road may
+demolish roadside zoned buildings, which are listed in the output. Upgrading
+allocates new segment ids, which the output reports.
+
+Examples:
+  csai upgrade_network "Four-Lane Road" --line 1684 --preview
+  csai upgrade_network "Four-Lane Road" --line 1684 --preview --out widen.png
+  csai upgrade_network "Two-Lane One-Way Road" --segment 1684
+  csai upgrade_network "Two-Lane Road" --at 700 88 --layer surface --preview"""
 
 
 LOOK_GUIDE = """\

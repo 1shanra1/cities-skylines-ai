@@ -37,6 +37,24 @@ namespace CitiesSkylinesAI
                 previewTilt: string.IsNullOrEmpty(arguments.OptionalText(11)) ? (float?)null : arguments.Number(11),
                 previewRotation: string.IsNullOrEmpty(arguments.OptionalText(12)) ? (float?)null : arguments.Number(12),
                 previewPixels: string.IsNullOrEmpty(arguments.OptionalText(13)) ? 1536 : arguments.Integer(13)) },
+            { "upgrade_network_id", arguments => CsaiCommands.UpgradeNetworkById(
+                type: arguments.Text(0),
+                id: arguments.Integer(1),
+                wholeLine: arguments.Flag(2, "line", "segment"),
+                previewOnly: arguments.Flag(3, "preview", "upgrade"),
+                previewOutPath: arguments.OptionalText(4),
+                previewTilt: string.IsNullOrEmpty(arguments.OptionalText(5)) ? (float?)null : arguments.Number(5),
+                previewRotation: string.IsNullOrEmpty(arguments.OptionalText(6)) ? (float?)null : arguments.Number(6),
+                previewPixels: string.IsNullOrEmpty(arguments.OptionalText(7)) ? 1536 : arguments.Integer(7)) },
+            { "upgrade_network_at", arguments => CsaiCommands.UpgradeNetworkAt(
+                type: arguments.Text(0),
+                at: arguments.Point(1),
+                layer: arguments.Choice<TargetLayer>(3),
+                previewOnly: arguments.Flag(4, "preview", "upgrade"),
+                previewOutPath: arguments.OptionalText(5),
+                previewTilt: string.IsNullOrEmpty(arguments.OptionalText(6)) ? (float?)null : arguments.Number(6),
+                previewRotation: string.IsNullOrEmpty(arguments.OptionalText(7)) ? (float?)null : arguments.Number(7),
+                previewPixels: string.IsNullOrEmpty(arguments.OptionalText(8)) ? 1536 : arguments.Integer(8)) },
             { "find_networks", arguments => CsaiCommands.FindNetworks(new AreaOnGround
                 {
                     CentreX = arguments.Number(0),

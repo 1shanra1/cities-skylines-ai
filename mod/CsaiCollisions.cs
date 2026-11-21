@@ -12,7 +12,9 @@ namespace CitiesSkylinesAI
         private const string InTheWay = "in the way";
         private const int BitsPerWord = 64;
         private static readonly FieldInfo CollidingBuildings = typeof(ToolController).GetField("m_collidingBuildings1", BindingFlags.NonPublic | BindingFlags.Instance);
+        private static readonly FieldInfo CollidingBuildings2 = typeof(ToolController).GetField("m_collidingBuildings2", BindingFlags.NonPublic | BindingFlags.Instance);
         private static readonly FieldInfo CollidingSegments = typeof(ToolController).GetField("m_collidingSegments1", BindingFlags.NonPublic | BindingFlags.Instance);
+        private static readonly FieldInfo CollidingSegments2 = typeof(ToolController).GetField("m_collidingSegments2", BindingFlags.NonPublic | BindingFlags.Instance);
         private static readonly MethodInfo IsImportantBuilding = typeof(BuildingTool).GetMethod("IsImportantBuilding", BindingFlags.NonPublic | BindingFlags.Static, null, new[] { typeof(BuildingInfo), typeof(ushort) }, null);
 
         public static string[] FromLastCheck()
@@ -25,6 +27,46 @@ namespace CitiesSkylinesAI
                 rows.Add(SegmentRow(id));
             rows.RemoveAll(row => row == null);
             return rows.ToArray();
+        }
+
+        public static void MergeLastCheckMasks(ref ulong[] buildings, ref ulong[] segments)
+        {
+            ToolController tools = Singleton<ToolManager>.instance.m_properties;
+            if (tools == null)
+                return;
+            MergeMask(ref buildings, (ulong[])CollidingBuildings.GetValue(tools));
+            MergeMask(ref segments, (ulong[])CollidingSegments.GetValue(tools));
+        }
+
+        public static void ApplyMasks(ulong[] buildings, ulong[] segments)
+        {
+            ToolController tools = Singleton<ToolManager>.instance.m_properties;
+            if (tools == null)
+                return;
+            tools.ClearColliding();
+            CopyMask(buildings, (ulong[])CollidingBuildings.GetValue(tools));
+            CopyMask(buildings, (ulong[])CollidingBuildings2.GetValue(tools));
+            CopyMask(segments, (ulong[])CollidingSegments.GetValue(tools));
+            CopyMask(segments, (ulong[])CollidingSegments2.GetValue(tools));
+        }
+
+        private static void MergeMask(ref ulong[] target, ulong[] source)
+        {
+            if (source == null)
+                return;
+            if (target == null || target.Length != source.Length)
+                target = new ulong[source.Length];
+            for (int i = 0; i < source.Length; i++)
+                target[i] |= source[i];
+        }
+
+        private static void CopyMask(ulong[] source, ulong[] target)
+        {
+            if (source == null || target == null)
+                return;
+            int count = Mathf.Min(source.Length, target.Length);
+            for (int i = 0; i < count; i++)
+                target[i] = source[i];
         }
 
         private static IEnumerable<ushort> Members(ulong[] mask)

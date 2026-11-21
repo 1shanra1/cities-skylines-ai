@@ -66,6 +66,26 @@ namespace CitiesSkylinesAI
             return NotFound();
         }
 
+        public static ResolvedTarget SegmentAt(Vector2 spot, TargetLayer layer)
+        {
+            ToolBase.RaycastInput input = BuildRaycastInput(spot, layer, global::Building.Flags.All);
+            if (!Raycaster.Cast(input, out ToolBase.RaycastOutput output) || output.m_netSegment == 0)
+                return NotFound();
+            return RawSegment(output.m_netSegment);
+        }
+
+        public static ResolvedTarget RawSegment(ushort id)
+        {
+            NetManager networks = Singleton<NetManager>.instance;
+            if (id == 0 || id >= networks.m_segments.m_size)
+                return NotFound();
+            NetSegment segment = networks.m_segments.m_buffer[id];
+            if ((segment.m_flags & (NetSegment.Flags.Created | NetSegment.Flags.Deleted)) != NetSegment.Flags.Created || segment.Info == null)
+                return NotFound();
+            bool untouchable = (segment.m_flags & NetSegment.Flags.Untouchable) != 0;
+            return new ResolvedTarget { Found = true, Kind = "segment", Id = id, Untouchable = untouchable };
+        }
+
         public static ResolvedTarget Building(ushort id)
         {
             BuildingManager buildings = Singleton<BuildingManager>.instance;

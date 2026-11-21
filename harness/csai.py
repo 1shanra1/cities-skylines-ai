@@ -289,6 +289,72 @@ def network_preview_image_lines(image: Path, answer: dict) -> list[str]:
     return lines
 
 
+def upgrade_network(arguments: argparse.Namespace) -> str:
+    mode = "preview" if arguments.preview else "upgrade"
+    image = arguments.out.resolve() if arguments.out else None
+    out_fields = [
+        str(image) if image else "",
+        "" if arguments.tilt is None else str(arguments.tilt),
+        "" if arguments.rotation is None else str(arguments.rotation),
+        str(arguments.pixels) if image else "",
+    ]
+    timeout = SCREENSHOT_REPLY_TIMEOUT_SECONDS if image else QUICK_REPLY_TIMEOUT_SECONDS
+    if arguments.at:
+        layer = arguments.layer or "surface"
+        answer = send("upgrade_network_at", arguments.type, *arguments.at, layer, mode, *out_fields, reply_timeout=timeout)
+    elif arguments.line is not None:
+        answer = send("upgrade_network_id", arguments.type, arguments.line, "line", mode, *out_fields, reply_timeout=timeout)
+    else:
+        answer = send("upgrade_network_id", arguments.type, arguments.segment, "segment", mode, *out_fields, reply_timeout=timeout)
+
+    if not answer["found"]:
+        if arguments.at:
+            layer = arguments.layer or "surface"
+            where = format_point(*arguments.at)
+            msg = f"No network segment found at {where}." if layer == "surface" else f"No network segment found at {where} on the {layer} layer."
+        else:
+            seg_id = arguments.line if arguments.line is not None else arguments.segment
+            msg = f"There is no network segment {seg_id}."
+        raise GameError(msg)
+
+    lines = [upgrade_headline(answer, arguments.preview)]
+    if answer["one_way"] and answer["flow_start"] and answer["flow_end"]:
+        verb = "Would flow" if arguments.preview else "One-way flow"
+        lines.append(f"{verb}: junction {answer['flow_start']} → junction {answer['flow_end']}.")
+    if answer["errors"]:
+        refusal = "The game would refuse it" if arguments.preview else "The game refused it"
+        lines.append(f"{refusal}: {'; '.join(answer['errors'])}")
+    lines += collision_lines(answer["collisions"], arguments.preview, refused=bool(answer["errors"]))
+    if image and answer.get("preview_path"):
+        lines += network_preview_image_lines(image, answer)
+    if not arguments.preview and not answer["upgraded"]:
+        raise GameError("\n".join(lines))
+    return "\n".join(lines)
+
+
+def upgrade_headline(answer: dict, preview: bool) -> str:
+    cost = format_money(answer["cost_cents"])
+    old_ids = answer["old_segments"]
+    new_ids = answer["new_segments"]
+    street = answer["street"]
+    change = f"{answer['old_type']} → {answer['new_type']}"
+    if len(old_ids) == 1:
+        if answer["upgraded"] and len(new_ids) == 1:
+            scope = f"segment {old_ids[0]} → {new_ids[0]}"
+        else:
+            scope = f"segment {old_ids[0]}"
+    else:
+        if answer["upgraded"] and new_ids:
+            scope = f"{len(old_ids)} segments: {', '.join(map(str, old_ids))} → {', '.join(map(str, new_ids))}"
+        else:
+            scope = f"line of {len(old_ids)} segments ({', '.join(map(str, old_ids))})"
+    if preview:
+        return f"Preview of upgrading {street} ({scope}, {change}): it would cost {cost}. Nothing was changed."
+    if answer["upgraded"]:
+        return f"Upgraded {street} ({scope}, {change}) for {cost}."
+    return f"Did not upgrade {street} ({scope}, {change})."
+
+
 def network_headline(answer: dict, preview: bool) -> str:
     cost = format_money(answer["cost_cents"])
     kind = f"curved {answer['type']}" if answer.get("curved") else answer["type"]
@@ -906,6 +972,7 @@ COMMANDS = {
     "advance_time": advance_time,
     "network_types": network_types,
     "build_network": build_network,
+    "upgrade_network": upgrade_network,
     "building_types": building_types,
     "place_building": place_building,
     "switch_building": switch_building,
