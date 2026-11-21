@@ -225,6 +225,82 @@ namespace CitiesSkylinesAI
                 Stats = TrafficPanel,
                 Legend = _ => TrafficLegend(),
             },
+            new InfoViewSpec
+            {
+                Slug = "pollution",
+                Mode = InfoManager.InfoMode.Pollution,
+                TitleKey = "INFO_POLLUTION_TITLE",
+                FallbackTitle = "Pollution",
+                HasStats = true,
+                DefaultSubMode = InfoManager.SubInfoMode.Default,
+                Tabs = new InfoTabSpec[0],
+                Stats = PollutionPanel,
+                Legend = _ => PollutionLegend(),
+            },
+            new InfoViewSpec
+            {
+                Slug = "noise_pollution",
+                Mode = InfoManager.InfoMode.NoisePollution,
+                TitleKey = "INFO_NOISEPOLLUTION_TITLE",
+                FallbackTitle = "Noise Pollution",
+                HasStats = true,
+                DefaultSubMode = InfoManager.SubInfoMode.Default,
+                Tabs = new InfoTabSpec[0],
+                Stats = NoisePollutionPanel,
+                Legend = _ => NoisePollutionLegend(),
+            },
+            new InfoViewSpec
+            {
+                Slug = "outside_connections",
+                Mode = InfoManager.InfoMode.Connections,
+                TitleKey = "INFO_CONNECTIONS_TITLE",
+                FallbackTitle = "Outside Connections",
+                HasStats = true,
+                DefaultSubMode = InfoManager.SubInfoMode.Default,
+                Tabs = new[]
+                {
+                    new InfoTabSpec { Slug = "import", Title = "Import", SubMode = InfoManager.SubInfoMode.Default },
+                    new InfoTabSpec { Slug = "export", Title = "Export", SubMode = InfoManager.SubInfoMode.WaterPower },
+                },
+                Stats = OutsideConnectionsPanel,
+                Legend = OutsideConnectionsLegend,
+            },
+            new InfoViewSpec
+            {
+                Slug = "traffic_routes",
+                Mode = InfoManager.InfoMode.TrafficRoutes,
+                TitleKey = "INFO_TRAFFICROUTES_TITLE",
+                FallbackTitle = "Traffic Routes",
+                HasStats = false,
+                DefaultSubMode = InfoManager.SubInfoMode.WaterPower,
+                Tabs = new[]
+                {
+                    new InfoTabSpec { Slug = "junctions", Title = "Junctions", SubMode = InfoManager.SubInfoMode.WaterPower },
+                    new InfoTabSpec { Slug = "routes", Title = "Routes", SubMode = InfoManager.SubInfoMode.Default },
+                    new InfoTabSpec { Slug = "adjust_roads", Title = "Adjust Roads", SubMode = InfoManager.SubInfoMode.WindPower },
+                },
+                Stats = null,
+                Legend = TrafficRoutesLegend,
+            },
+            new InfoViewSpec
+            {
+                Slug = "employment",
+                Mode = InfoManager.InfoMode.Employment,
+                TitleKey = "INFO_EMPLOYMENT_TITLE",
+                FallbackTitle = "Employment",
+                HasStats = true,
+                DefaultSubMode = InfoManager.SubInfoMode.Default,
+                Tabs = new[]
+                {
+                    new InfoTabSpec { Slug = "overall", Title = "Overall", SubMode = InfoManager.SubInfoMode.Default },
+                    new InfoTabSpec { Slug = "uneducated", Title = "Uneducated", SubMode = InfoManager.SubInfoMode.WaterPower },
+                    new InfoTabSpec { Slug = "educated", Title = "Educated", SubMode = InfoManager.SubInfoMode.WindPower },
+                    new InfoTabSpec { Slug = "well_educated", Title = "Well Educated", SubMode = InfoManager.SubInfoMode.PipeWater },
+                    new InfoTabSpec { Slug = "highly_educated", Title = "Highly Educated", SubMode = InfoManager.SubInfoMode.LibraryEducation },
+                },
+                Stats = EmploymentPanel,
+                Legend = _ => EmploymentLegend(),
+            },
         };
 
         public static string[] ListRows()
@@ -663,6 +739,170 @@ namespace CitiesSkylinesAI
             return new[]
             {
                 LegendRow.Gradient(Locale.Get("INFO_TRAFFIC_TITLE"), "Flowing", "Congested", 0, c.m_targetColor, c.m_negativeColor),
+            };
+        }
+
+        private static string[] PollutionPanel()
+        {
+            District city = Singleton<DistrictManager>.instance.m_districts.m_buffer[0];
+            return new[]
+            {
+                Locale.Get("INFO_POLLUTION_TITLE"),
+                $"{Locale.Get("INFO_POLLUTION_GROUND")} - {city.GetGroundPollution()}%",
+                $"{Locale.Get("INFO_POLLUTION_WATER")} - {city.GetWaterPollution()}%",
+            };
+        }
+
+        private static LegendRow[] PollutionLegend()
+        {
+            InfoProperties properties = Singleton<InfoManager>.instance.m_properties;
+            InfoProperties.ModeProperties c = properties.m_modeProperties[(int)InfoManager.InfoMode.Pollution];
+            return new[]
+            {
+                LegendRow.Gradient(Locale.Get("INFO_POLLUTION_TITLE"), "None", "High", 6, properties.m_neutralColor, c.m_activeColor),
+            };
+        }
+
+        private static string[] NoisePollutionPanel()
+        {
+            Singleton<ImmaterialResourceManager>.instance.CheckTotalResource(ImmaterialResourceManager.Resource.NoisePollution, out int total);
+            return new[]
+            {
+                Locale.Get("INFO_NOISEPOLLUTION_TITLE"),
+                $"{Locale.Get("INFO_NOISEPOLLUTION_AVERAGE")} - {total}%",
+            };
+        }
+
+        private static LegendRow[] NoisePollutionLegend()
+        {
+            InfoProperties properties = Singleton<InfoManager>.instance.m_properties;
+            InfoProperties.ModeProperties c = properties.m_modeProperties[(int)InfoManager.InfoMode.NoisePollution];
+            return new[]
+            {
+                LegendRow.Gradient(Locale.Get("INFO_NOISEPOLLUTION_TITLE"), "Quiet", "Loud", 6, properties.m_neutralColor, c.m_activeColorB, c.m_activeColor),
+            };
+        }
+
+        private static string[] OutsideConnectionsPanel()
+        {
+            District city = Singleton<DistrictManager>.instance.m_districts.m_buffer[0];
+            List<string> lines = new List<string> { Locale.Get("INFO_CONNECTIONS_TITLE") };
+            AddTradeSection(lines, "INFO_CONNECTIONS_IMPORT", "INFO_CONNECTIONS_IMPORTTOTAL", city.m_importData);
+            AddTradeSection(lines, "INFO_CONNECTIONS_EXPORT", "INFO_CONNECTIONS_EXPORTTOTAL", city.m_exportData);
+            return lines.ToArray();
+        }
+
+        private static void AddTradeSection(List<string> lines, string headingKey, string totalKey, DistrictResourceData data)
+        {
+            int oil = (int)(data.m_averageOil + 99) / 100;
+            int ore = (int)(data.m_averageOre + 99) / 100;
+            int forestry = (int)(data.m_averageForestry + 99) / 100;
+            int goods = (int)(data.m_averageGoods + 99) / 100;
+            int agriculture = (int)(data.m_averageAgricultural + 99) / 100;
+            int total = oil + ore + forestry + goods + agriculture;
+            lines.Add("");
+            lines.Add(Locale.Get(headingKey));
+            lines.Add("  " + StringUtils.SafeFormat(Locale.Get(totalKey), total));
+            lines.Add($"  {Locale.Get("INFO_CONNECTIONS_OIL")}: {oil} ({PercentOf(oil, total)}%)");
+            lines.Add($"  {Locale.Get("INFO_CONNECTIONS_ORE")}: {ore} ({PercentOf(ore, total)}%)");
+            lines.Add($"  {Locale.Get("INFO_CONNECTIONS_FORESTRY")}: {forestry} ({PercentOf(forestry, total)}%)");
+            lines.Add($"  {Locale.Get("INFO_CONNECTIONS_GOODS")}: {goods} ({PercentOf(goods, total)}%)");
+            lines.Add($"  {Locale.Get("INFO_CONNECTIONS_AGRICULTURE")}: {agriculture} ({PercentOf(agriculture, total)}%)");
+        }
+
+        private static LegendRow[] OutsideConnectionsLegend(InfoManager.SubInfoMode subMode)
+        {
+            Color[] colors = Singleton<TransferManager>.instance.m_properties.m_resourceColors;
+            string group = subMode == InfoManager.SubInfoMode.WaterPower
+                ? Locale.Get("INFO_CONNECTIONS_EXPORT")
+                : Locale.Get("INFO_CONNECTIONS_IMPORT");
+            return new[]
+            {
+                LegendRow.Swatch(group, Locale.Get("INFO_CONNECTIONS_OIL"), colors[13]),
+                LegendRow.Swatch(group, Locale.Get("INFO_CONNECTIONS_ORE"), colors[14]),
+                LegendRow.Swatch(group, Locale.Get("INFO_CONNECTIONS_FORESTRY"), colors[15]),
+                LegendRow.Swatch(group, Locale.Get("INFO_CONNECTIONS_GOODS"), colors[17]),
+                LegendRow.Swatch(group, Locale.Get("INFO_CONNECTIONS_AGRICULTURE"), colors[16]),
+            };
+        }
+
+        private static LegendRow[] TrafficRoutesLegend(InfoManager.SubInfoMode subMode)
+        {
+            if (subMode != InfoManager.SubInfoMode.Default)
+                return new LegendRow[0];
+            Color[] routes = Singleton<InfoManager>.instance.m_properties.m_routeColors;
+            string group = Locale.Get("INFO_TRAFFICROUTES_ROUTES");
+            return new[]
+            {
+                LegendRow.Swatch(group, "Pedestrians", routes[0]),
+                LegendRow.Swatch(group, "Private Vehicles", routes[2]),
+                LegendRow.Swatch(group, "Public Transport", routes[3]),
+                LegendRow.Swatch(group, "Trucks", routes[4]),
+                LegendRow.Swatch(group, "City Service Vehicles", routes[5]),
+            };
+        }
+
+        private static string[] EmploymentPanel()
+        {
+            StatisticsManager stats = Singleton<StatisticsManager>.instance;
+            StatisticBase unemployedStat = stats.Get(StatisticType.Unemployed);
+            StatisticBase eligibleStat = stats.Get(StatisticType.EligibleWorkers);
+            StatisticBase workplaceStat = stats.Get(StatisticType.WorkplaceCount);
+            StatisticBase vacancyStat = stats.Get(StatisticType.JobVacancyCount);
+
+            int totalUnemployed = 0;
+            int totalEligible = 0;
+            int[] tierUnemployed = new int[4];
+            int[] tierEligible = new int[4];
+            for (int i = 0; i < 4; i++)
+            {
+                tierUnemployed[i] = unemployedStat != null ? unemployedStat.Get(i).GetLatestInt32() : 0;
+                tierEligible[i] = eligibleStat != null ? eligibleStat.Get(i).GetLatestInt32() : 0;
+                totalUnemployed += tierUnemployed[i];
+                totalEligible += tierEligible[i];
+            }
+
+            string[] tierNames = { "Uneducated", "Educated", "Well Educated", "Highly Educated" };
+            List<string> lines = new List<string>
+            {
+                Locale.Get("INFO_EMPLOYMENT_TITLE"),
+                FormatUnemploymentRow("Overall", totalUnemployed, totalEligible),
+            };
+            for (int i = 0; i < 4; i++)
+                lines.Add(FormatUnemploymentRow(tierNames[i], tierUnemployed[i], tierEligible[i]));
+
+            lines.Add("");
+            lines.Add("Job Vacancy Rates");
+            lines.Add($"  Commercial: {FormatVacancy(vacancyStat, workplaceStat, 0)}");
+            lines.Add($"  Industry: {FormatVacancy(vacancyStat, workplaceStat, 1)}");
+            lines.Add($"  Office: {FormatVacancy(vacancyStat, workplaceStat, 2)}");
+            return lines.ToArray();
+        }
+
+        private static string FormatUnemploymentRow(string label, int unemployed, int eligible)
+        {
+            float pct = eligible > 0 ? 100f * unemployed / eligible : 0f;
+            return $"  {label}: {pct:0.0}% unemployed ({eligible} working-age citizens)";
+        }
+
+        private static string FormatVacancy(StatisticBase vacancyStat, StatisticBase workplaceStat, int index)
+        {
+            int workplaces = workplaceStat != null ? workplaceStat.Get(index).GetLatestInt32() : 0;
+            int vacancies = vacancyStat != null ? vacancyStat.Get(index).GetLatestInt32() : 0;
+            float pct = workplaces > 0 ? 100f * vacancies / workplaces : 0f;
+            return $"{pct:0.0}% ({vacancies} / {workplaces})";
+        }
+
+        private static LegendRow[] EmploymentLegend()
+        {
+            Color neutral = Singleton<InfoManager>.instance.m_properties.m_neutralColor;
+            Color[] zones = Singleton<ZoneManager>.instance.m_properties.m_zoneColors;
+            return new[]
+            {
+                LegendRow.Gradient("Residential Unemployment", "0%", "100%", 0, neutral, Color.Lerp(zones[2], zones[3], 0.5f)),
+                LegendRow.Gradient("Commercial Vacancies", "0%", "100%", 0, neutral, Color.Lerp(zones[4], zones[5], 0.5f)),
+                LegendRow.Gradient("Industrial Vacancies", "0%", "100%", 0, neutral, zones[6]),
+                LegendRow.Gradient("Office Vacancies", "0%", "100%", 0, neutral, zones[7]),
             };
         }
     }
