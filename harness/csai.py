@@ -731,6 +731,40 @@ def empty_building(arguments: argparse.Namespace) -> str:
     return "\n".join(lines)
 
 
+def relocate_building(arguments: argparse.Namespace) -> str:
+    rotation = "auto" if arguments.rotation is None else game_rotation(arguments.rotation)
+    mode = "preview" if arguments.preview else "relocate"
+    if arguments.origin:
+        answer = send("relocate_building_from", *arguments.origin, *arguments.destination, rotation, mode)
+    else:
+        answer = send("relocate_building_id", arguments.building, *arguments.destination, rotation, mode)
+    if not answer["found"]:
+        if arguments.building is not None:
+            raise GameError(f"There is no building {arguments.building}.")
+        raise GameError(f"No building found at {format_point(*arguments.origin)}.")
+
+    position = (answer["x"], answer["z"])
+    where = f"to {format_point(*position)}, front facing {front_heading(answer['angle']):.0f}°"
+    if distance_to(arguments.destination, position) > SNAP_NOTICE_DISTANCE:
+        where += f" (snapped from {format_point(*arguments.destination)})"
+    cost = format_money(answer["cost_cents"])
+    target = f"{answer['name']} (building {answer['building']})"
+    if arguments.preview:
+        lines = [f"Preview of relocating {target} {where}: it would cost {cost}. Nothing was moved."]
+    elif answer["relocated"]:
+        old = format_point(answer["old_x"], answer["old_z"])
+        lines = [f"Relocated {target} from {old} {where}, for {cost}."]
+    else:
+        lines = [f"Did not relocate {target}."]
+    if answer["errors"]:
+        refusal = "The game would refuse it" if arguments.preview else "The game refused it"
+        lines.append(f"{refusal}: {'; '.join(answer['errors'])}")
+    lines += collision_lines(answer["collisions"], arguments.preview, refused=bool(answer["errors"]))
+    if not arguments.preview and not answer["relocated"]:
+        raise GameError("\n".join(lines))
+    return "\n".join(lines)
+
+
 def table(headings: list[str], rows: list[list[str]]) -> list[str]:
     widths = [max(len(cell) for cell in column) for column in zip(headings, *rows)]
     return ["  " + "  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in [headings, *rows]]
@@ -754,6 +788,7 @@ COMMANDS = {
     "place_building": place_building,
     "switch_building": switch_building,
     "empty_building": empty_building,
+    "relocate_building": relocate_building,
     "bulldoze": bulldoze,
     "zone_types": zone_types,
     "zone": zone,

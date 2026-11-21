@@ -28,18 +28,17 @@ namespace CitiesSkylinesAI
 
         public static PlacementOutcome Preview(BuildingInfo info, Vector2 at, float rotationDegrees)
         {
-            return WithBuildingTool(info, rotationDegrees, tool => Aim(tool, info, at));
+            return WithBuildingTool(info, 0, rotationDegrees, tool => Aim(tool, info, at));
         }
 
         public static PlacementOutcome Place(BuildingInfo info, Vector2 at, float rotationDegrees)
         {
-            return WithBuildingTool(info, rotationDegrees, tool =>
+            return WithBuildingTool(info, 0, rotationDegrees, tool =>
             {
                 PlacementOutcome aimed = Aim(tool, info, at);
                 if (!aimed.Succeeded)
                     return aimed;
-                IEnumerator create = (IEnumerator)typeof(BuildingTool).GetMethod("CreateBuilding", Private, null, Type.EmptyTypes, null).Invoke(tool, null);
-                while (create.MoveNext()) { }
+                RunCreateBuilding(tool);
                 aimed.Building = BuildingAt(info, aimed.Position);
                 if (aimed.Building == 0)
                     aimed.Errors = new[] { "the game did not create the building" };
@@ -47,7 +46,31 @@ namespace CitiesSkylinesAI
             });
         }
 
-        private static PlacementOutcome WithBuildingTool(BuildingInfo info, float rotationDegrees, Func<BuildingTool, PlacementOutcome> use)
+        public static PlacementOutcome PreviewRelocate(ushort buildingId, BuildingInfo info, Vector2 to, float rotationDegrees)
+        {
+            return WithBuildingTool(null, buildingId, rotationDegrees, tool => Aim(tool, info, to));
+        }
+
+        public static PlacementOutcome Relocate(ushort buildingId, BuildingInfo info, Vector2 to, float rotationDegrees)
+        {
+            return WithBuildingTool(null, buildingId, rotationDegrees, tool =>
+            {
+                PlacementOutcome aimed = Aim(tool, info, to);
+                if (!aimed.Succeeded)
+                    return aimed;
+                RunCreateBuilding(tool);
+                aimed.Building = buildingId;
+                return aimed;
+            });
+        }
+
+        private static void RunCreateBuilding(BuildingTool tool)
+        {
+            IEnumerator create = (IEnumerator)typeof(BuildingTool).GetMethod("CreateBuilding", Private, null, Type.EmptyTypes, null).Invoke(tool, null);
+            while (create.MoveNext()) { }
+        }
+
+        private static PlacementOutcome WithBuildingTool(BuildingInfo info, int relocateId, float rotationDegrees, Func<BuildingTool, PlacementOutcome> use)
         {
             BuildingTool tool = ToolsModifierControl.GetTool<BuildingTool>();
             if (tool == null)
@@ -56,7 +79,7 @@ namespace CitiesSkylinesAI
             float angleBefore = tool.m_angle;
             int relocateBefore = tool.m_relocate;
             tool.m_prefab = info;
-            tool.m_relocate = 0;
+            tool.m_relocate = relocateId;
             tool.m_angle = rotationDegrees;
             try
             {

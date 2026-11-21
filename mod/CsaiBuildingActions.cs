@@ -27,6 +27,71 @@ namespace CitiesSkylinesAI
             return EmptyTarget(CsaiTargets.At(spot, TargetLayer.Surface), start);
         }
 
+        public static string RelocateById(ushort id, Vector2 to, float? rotation, bool previewOnly)
+        {
+            return RelocateTarget(CsaiTargets.Building(id), to, rotation, previewOnly);
+        }
+
+        public static string RelocateFrom(Vector2 from, Vector2 to, float? rotation, bool previewOnly)
+        {
+            return RelocateTarget(CsaiTargets.At(from, TargetLayer.Surface), to, rotation, previewOnly);
+        }
+
+        private static string RelocateTarget(ResolvedTarget target, Vector2 to, float? rotation, bool previewOnly)
+        {
+            if (!target.Found)
+                return CsaiJson.Ok("found", false);
+            if (target.Kind != "building")
+                throw new ArgumentException(NotABuildingError(target, "relocated"));
+
+            ushort id = target.Id;
+            BuildingManager buildings = Singleton<BuildingManager>.instance;
+            Building data = buildings.m_buildings.m_buffer[id];
+            BuildingInfo info = data.Info;
+            BuildingAI ai = info.m_buildingAI;
+            string name = buildings.GetBuildingName(id, InstanceID.Empty) ?? info.GetLocalizedTitle();
+
+            if (target.Untouchable || !(ai is PlayerBuildingAI))
+                throw new ArgumentException($"{name} (building {id}) is not a service building and cannot be relocated");
+            if ((data.m_flags & Building.Flags.Collapsed) != 0)
+                throw new InvalidOperationException($"{name} (building {id}) is collapsed and cannot be relocated");
+            if (data.m_fireIntensity > 0)
+                throw new InvalidOperationException($"{name} (building {id}) is on fire and cannot be relocated");
+
+            string reasonKey = "";
+            if (!ai.CanBeRelocated(id, ref buildings.m_buildings.m_buffer[id], out reasonKey))
+            {
+                string reason = !string.IsNullOrEmpty(reasonKey) && Locale.Exists(reasonKey) ? Locale.Get(reasonKey).Trim() : reasonKey;
+                string suffix = string.IsNullOrEmpty(reason) ? "" : $": {reason}";
+                throw new InvalidOperationException($"{name} (building {id}) cannot be relocated{suffix}");
+            }
+
+            bool rotatable = CsaiBuildingTypes.PlayerCanRotate(info);
+            if (rotation.HasValue && !rotatable)
+                throw new ArgumentException($"the game sets the direction of '{info.GetLocalizedTitle()}' itself ({info.m_placementMode} placement), so it can't be rotated");
+
+            float rotationDegrees = rotation ?? (data.m_angle * Mathf.Rad2Deg);
+            Vector3 oldPosition = data.m_position;
+            PlacementOutcome outcome = previewOnly
+                ? CsaiBuildingPlacer.PreviewRelocate(id, info, to, rotationDegrees)
+                : CsaiBuildingPlacer.Relocate(id, info, to, rotationDegrees);
+
+            return CsaiJson.Ok(
+                "found", true,
+                "building", (int)id,
+                "name", name,
+                "type", info.GetLocalizedTitle(),
+                "relocated", !previewOnly && outcome.Succeeded,
+                "old_x", (double)oldPosition.x,
+                "old_z", (double)oldPosition.z,
+                "x", (double)outcome.Position.x,
+                "z", (double)outcome.Position.z,
+                "angle", (double)outcome.Angle,
+                "cost_cents", outcome.CostCents,
+                "errors", outcome.Errors,
+                "collisions", outcome.Collisions);
+        }
+
         private static string EmptyTarget(ResolvedTarget target, bool start)
         {
             if (!target.Found)

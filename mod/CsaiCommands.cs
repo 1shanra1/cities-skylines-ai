@@ -339,6 +339,18 @@ namespace CitiesSkylinesAI
             return CsaiSimulationThread.Run(() => CsaiBuildingActions.EmptyAt(at, start));
         }
 
+        public static string RelocateBuildingById(int id, Vector2 to, float? rotation, bool previewOnly)
+        {
+            if (id <= 0 || id > ushort.MaxValue)
+                return CsaiJson.Ok("found", false);
+            return CsaiSimulationThread.Run(() => CsaiBuildingActions.RelocateById((ushort)id, to, rotation, previewOnly));
+        }
+
+        public static string RelocateBuildingFrom(Vector2 from, Vector2 to, float? rotation, bool previewOnly)
+        {
+            return CsaiSimulationThread.Run(() => CsaiBuildingActions.RelocateFrom(from, to, rotation, previewOnly));
+        }
+
         private static string FormatBulldoze(BulldozeOutcome outcome, bool previewOnly)
         {
             return CsaiJson.Ok(

@@ -99,6 +99,14 @@ def add_action_commands(commands) -> None:
     empty_target.add_argument("--building", type=int, metavar="ID", help="landfill or cemetery building id")
     add_point_arg(empty_target, "--at", "ground point on the landfill or cemetery")
 
+    relocate = add_command(commands, "relocate_building", "move a service building to a new spot (20%% of build cost)", RELOCATE_BUILDING_GUIDE)
+    relocate_target = relocate.add_mutually_exclusive_group(required=True)
+    relocate_target.add_argument("--building", type=int, metavar="ID", help="service building id to relocate")
+    add_point_arg(relocate_target, "--from", "current ground point of the service building", dest="origin")
+    add_point_arg(relocate, "--to", "new ground point to move the building to", dest="destination", required=True)
+    relocate.add_argument("--rotation", type=float, metavar="DEGREES", help="heading the front faces, for buildings you can rotate (default: current heading)")
+    add_preview_arg(relocate, "report snapped position, cost and problems without moving")
+
     demolish = add_command(commands, "bulldoze", "remove one road, pipe, power line, track or building", BULLDOZE_GUIDE)
     target = demolish.add_mutually_exclusive_group(required=True)
     add_point_arg(target, "--at", "ground point to bulldoze at")
@@ -526,3 +534,28 @@ Choose the building by id or ground point:
 Examples:
   csai empty_building start --building 512
   csai empty_building stop --building 512"""
+
+
+RELOCATE_BUILDING_GUIDE = """\
+Relocate one player-placed service building to a new spot for 20% of its
+construction cost, keeping the same building id. Works like the Relocate
+button in the building's info window, or check it first with --preview.
+
+Choose the building by id or current ground point:
+  --building ID  a specific service building id
+  --from X Z     ground point on the building to move
+
+Destination:
+  --to X Z       new ground point (snaps to roads or shores the same way
+                 csai place_building does)
+  --rotation DEGREES
+                 new front heading (0 is +z, 90 is +x, 180 is -z, 270 is -x)
+                 for rotatable buildings; defaults to the building's current
+                 heading if left out
+
+Non-empty landfills and cemeteries must be emptied first, and hydroelectric
+dams cannot be relocated.
+
+Examples:
+  csai relocate_building --building 39946 --to 720 680 --preview
+  csai relocate_building --from 680 680 --to 720 680"""

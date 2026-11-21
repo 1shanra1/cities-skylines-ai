@@ -105,6 +105,16 @@ namespace CitiesSkylinesAI
             { "empty_building_at", arguments => CsaiCommands.EmptyBuildingAt(
                 at: arguments.Point(0),
                 start: arguments.Flag(2, "start", "stop")) },
+            { "relocate_building_id", arguments => CsaiCommands.RelocateBuildingById(
+                id: arguments.Integer(0),
+                to: arguments.Point(1),
+                rotation: arguments.Text(3) == "auto" ? (float?)null : arguments.Number(3),
+                previewOnly: arguments.Flag(4, "preview", "relocate")) },
+            { "relocate_building_from", arguments => CsaiCommands.RelocateBuildingFrom(
+                from: arguments.Point(0),
+                to: arguments.Point(2),
+                rotation: arguments.Text(4) == "auto" ? (float?)null : arguments.Number(4),
+                previewOnly: arguments.Flag(5, "preview", "relocate")) },
         };
 
         private const int PortAttempts = 25;
