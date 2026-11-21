@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 import socket
 import sys
 from pathlib import Path
@@ -9,7 +10,7 @@ from cli import FACING_POSITIVE_Z, STRAIGHT_DOWN, parse_arguments
 from collisions import collision_lines
 from map_grid import TILE_METRES, GroundArea, append_legend, buildable_area, draw_grid, draw_tiles, tiles_from
 from network_lines import CONTINUES_OUTSIDE, Line, NetworkGraph, parse_junctions, parse_segments
-from problems import changes, full_list, last_reported, parse_problems, remember
+from problems import STATE_FOLDER_VARIABLE, changes, full_list, last_reported, parse_problems, remember
 from zone_blocks import LETTER_BY_ZONE_CODE, NO_CELL, UNZONED, UNZONED_CODE, ZoneBlock, heading, parse_blocks, snapped_far_corner
 
 MOD_ADDRESS = ("127.0.0.1", 47800)
@@ -21,6 +22,7 @@ SNAP_NOTICE_DISTANCE = 0.5
 MOST_ITEMS_LISTED = 30
 CONTINUES_LABEL = "…"
 SCREENSHOT_REPLY_TIMEOUT_SECONDS = 40
+BAILOUT_FILE = "bailout.json"
 PLAIN = "plain"
 ZONES = "zones"
 ELECTRICITY = "electricity"
@@ -63,11 +65,36 @@ def read_line(connection: socket.socket) -> bytes:
 
 
 def format_money(cents: int) -> str:
-    return f"₡{cents / 100:,.0f}"
+    amount = round(cents / 100)
+    return f"-₡{abs(amount):,}" if amount < 0 else f"₡{amount:,}"
 
 
 def format_point(x: float, z: float) -> str:
     return f"({x:.1f}, {z:.1f})"
+
+
+def bailout_file() -> Path | None:
+    folder = os.environ.get(STATE_FOLDER_VARIABLE)
+    return Path(folder) / BAILOUT_FILE if folder else None
+
+
+def bailout_record() -> dict | None:
+    path = bailout_file()
+    if path and path.exists():
+        return json.loads(path.read_text())
+    return None
+
+
+def record_bailout(answer: dict) -> None:
+    path = bailout_file()
+    if not path:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "date": answer["end_date"],
+        "population": answer["population"],
+        "money_cents": answer["money_cents"],
+    }))
 
 
 def stats(arguments: argparse.Namespace) -> str:
@@ -89,8 +116,17 @@ def advance_time(arguments: argparse.Namespace) -> str:
     except GameError as stall:
         raise GameError("\n".join([str(stall), *milestone_notes(stall.details.get("milestones", []), unlocked_before,
                                                                  stall.details.get("milestone_popups_closed", 0))]))
+    notes = milestone_notes(answer["milestones"], unlocked_before, answer["milestone_popups_closed"])
+    if answer.get("bailout"):
+        record_bailout(answer)
+        lines = [
+            f"Ran from {answer['start_date']} to {answer['end_date']}.",
+            f"The game offered a bailout (money: {format_money(answer['money_cents'])}, population: {answer['population']:,}).",
+            "The run has ended — no bailout is accepted.",
+        ]
+        raise GameError("\n".join(lines + notes))
     lines = [f"Ran from {answer['start_date']} to {answer['end_date']}. The game is paused."]
-    return "\n".join(lines + milestone_notes(answer["milestones"], unlocked_before, answer["milestone_popups_closed"]))
+    return "\n".join(lines + notes)
 
 
 def everything_unlocked() -> dict[str, set[str]]:
@@ -523,6 +559,15 @@ COMMANDS = {
 
 def main() -> int:
     arguments = parse_arguments()
+    ended = bailout_record()
+    if ended:
+        print(
+            f"Error: The run has ended because the game offered a bailout on {ended['date']} "
+            f"(money: {format_money(ended['money_cents'])}, population: {ended['population']:,}). "
+            "No further game commands can run.",
+            file=sys.stderr,
+        )
+        return 1
     handler = COMMANDS[arguments.command]
     exit_code = 0
     try:
@@ -530,7 +575,7 @@ def main() -> int:
     except GameError as error:
         print(f"Error: {error}", file=sys.stderr)
         exit_code = 1
-    if handler is not problems:
+    if handler is not problems and not bailout_record():
         report_problem_changes()
     return exit_code
 

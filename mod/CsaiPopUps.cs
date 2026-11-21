@@ -8,6 +8,13 @@ namespace CitiesSkylinesAI
     public static class CsaiPopUps
     {
         private static readonly FieldInfo MilestonePanel = typeof(UnlockManager).GetField("m_UnlockingPanel", BindingFlags.NonPublic | BindingFlags.Instance);
+        private static readonly FieldInfo BailoutShowing = typeof(EconomyManager).GetField("m_bailoutShowing", BindingFlags.NonPublic | BindingFlags.Instance);
+
+        public static bool IsBailoutOffered()
+        {
+            EconomyManager economy = Singleton<EconomyManager>.instance;
+            return economy != null && (bool)BailoutShowing.GetValue(economy);
+        }
 
         public static bool CloseMilestonePanelIfOpen()
         {

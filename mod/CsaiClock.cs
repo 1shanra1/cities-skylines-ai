@@ -13,6 +13,7 @@ namespace CitiesSkylinesAI
         private static readonly TimeSpan StallLimit = TimeSpan.FromSeconds(10);
 
         private static volatile uint s_stopFrame = NoStopFrame;
+        private static volatile bool s_bailoutOffered;
         private static readonly ManualResetEvent s_stopFrameReached = new ManualResetEvent(false);
 
         private static SimulationManager Simulation => Singleton<SimulationManager>.instance;
@@ -33,23 +34,42 @@ namespace CitiesSkylinesAI
         public static ClockRun Run(uint frames)
         {
             uint startFrame = CurrentFrame;
+            if (CsaiPopUps.IsBailoutOffered())
+            {
+                Pause();
+                return new ClockRun(startFrame, startFrame, completed: false, popUpsClosed: 0, bailoutOffered: true);
+            }
+
+            s_bailoutOffered = false;
             s_stopFrameReached.Reset();
             s_stopFrame = startFrame + frames;
             ResumeAtFastestSpeed();
 
-            bool completed = WaitForStopFrameUnlessStalled(out int popUpsClosed);
+            bool reachedStop = WaitForStopFrameUnlessStalled(out int popUpsClosed);
+            bool bailout = s_bailoutOffered || CsaiPopUps.IsBailoutOffered();
+            bool completed = reachedStop && !bailout;
             if (!completed)
             {
                 s_stopFrame = NoStopFrame;
                 Pause();
             }
-            return new ClockRun(startFrame, CurrentFrame, completed, popUpsClosed);
+            return new ClockRun(startFrame, CurrentFrame, completed, popUpsClosed, bailout);
         }
 
         public override void OnAfterSimulationFrame()
         {
             uint stopFrame = s_stopFrame;
-            if (stopFrame == NoStopFrame || CurrentFrame < stopFrame)
+            if (stopFrame == NoStopFrame)
+                return;
+            if (CsaiPopUps.IsBailoutOffered())
+            {
+                Pause();
+                s_bailoutOffered = true;
+                s_stopFrame = NoStopFrame;
+                s_stopFrameReached.Set();
+                return;
+            }
+            if (CurrentFrame < stopFrame)
                 return;
             Pause();
             s_stopFrame = NoStopFrame;
@@ -76,6 +96,11 @@ namespace CitiesSkylinesAI
             DateTime lastProgress = DateTime.UtcNow;
             while (!s_stopFrameReached.WaitOne(ProgressCheckIntervalMs))
             {
+                if (s_bailoutOffered || CsaiPopUps.IsBailoutOffered())
+                {
+                    s_bailoutOffered = true;
+                    return false;
+                }
                 if (CurrentFrame != lastSeenFrame)
                 {
                     lastSeenFrame = CurrentFrame;
@@ -103,13 +128,15 @@ namespace CitiesSkylinesAI
         public readonly uint EndFrame;
         public readonly bool Completed;
         public readonly int PopUpsClosed;
+        public readonly bool BailoutOffered;
 
-        public ClockRun(uint startFrame, uint endFrame, bool completed, int popUpsClosed)
+        public ClockRun(uint startFrame, uint endFrame, bool completed, int popUpsClosed, bool bailoutOffered)
         {
             PopUpsClosed = popUpsClosed;
             StartFrame = startFrame;
             EndFrame = endFrame;
             Completed = completed;
+            BailoutOffered = bailoutOffered;
         }
 
         public uint FramesRun => EndFrame - StartFrame;

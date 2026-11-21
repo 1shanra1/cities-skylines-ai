@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from agents import AGENTS, AgentCli, AgentRun, minimal_environment
+from csai import BAILOUT_FILE
 from problems import STATE_FOLDER_VARIABLE
 
 REPOSITORY = Path(__file__).resolve().parent.parent
@@ -142,6 +143,19 @@ def record(run_folder: Path, agent: AgentCli, run: AgentRun, command: list[str])
     (run_folder / "run.json").write_text(json.dumps(details, indent=2))
 
 
+def record_bailout_if_offered(folders: RunFolders) -> None:
+    bailout_path = folders.game_state / BAILOUT_FILE
+    if not bailout_path.exists():
+        return
+    bailout = json.loads(bailout_path.read_text())
+    run_file = folders.logs / "run.json"
+    details = json.loads(run_file.read_text())
+    details["ended"] = "bailout"
+    details["bailout"] = bailout
+    run_file.write_text(json.dumps(details, indent=2))
+    print(f"Run ended: the game offered a bailout on {bailout['date']}.", flush=True)
+
+
 def show_progress(agent: AgentCli, line: str) -> None:
     try:
         event = json.loads(line)
@@ -193,6 +207,7 @@ def main() -> int:
     try:
         return run_agent(agent, run, folders)
     finally:
+        record_bailout_if_offered(folders)
         folders.keep_workspace()
 
 

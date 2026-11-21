@@ -29,9 +29,22 @@ namespace CitiesSkylinesAI
             HashSet<MilestoneInfo> passedBefore = CsaiSimulationThread.Run(CsaiPopUps.PassedMilestones);
             ClockRun run = CsaiClock.Run(CsaiClock.FramesIn(days));
             string[] milestones = CsaiSimulationThread.Run(() => CsaiPopUps.NewlyPassed(passedBefore));
+            if (run.BailoutOffered)
+            {
+                return CsaiSimulationThread.Run(() => CsaiJson.Ok(
+                    "bailout", true,
+                    "frames_run", run.FramesRun,
+                    "start_date", DateAt(run.StartFrame),
+                    "end_date", DateAt(run.EndFrame),
+                    "population", CsaiCity.Population,
+                    "money_cents", CsaiCity.MoneyInCents,
+                    "milestones", milestones,
+                    "milestone_popups_closed", run.PopUpsClosed));
+            }
             if (!run.Completed)
                 return CsaiJson.Error(StallReason(), "frames_run", run.FramesRun, "milestones", milestones, "milestone_popups_closed", run.PopUpsClosed);
             return CsaiJson.Ok(
+                "bailout", false,
                 "frames_run", run.FramesRun,
                 "start_date", DateAt(run.StartFrame),
                 "end_date", DateAt(run.EndFrame),
