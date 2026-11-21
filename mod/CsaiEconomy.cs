@@ -8,6 +8,11 @@ namespace CitiesSkylinesAI
 {
     public static class CsaiEconomy
     {
+        private const int MinTaxRate = 1;
+        private const int MaxTaxRate = 29;
+        private const int MinBudgetPercent = 50;
+        private const int MaxBudgetPercent = 150;
+
         private static readonly PositionData<ItemClass.Zone>[] TaxZones = Utils.GetOrderedEnumData<ItemClass.Zone>("Taxes");
         private static readonly PositionData<ItemClass.Service>[] BudgetServices = Utils.GetOrderedEnumData<ItemClass.Service>("Budget");
         private static readonly PositionData<ItemClass.SubService>[] BudgetSubServices = Utils.GetOrderedEnumData<ItemClass.SubService>("Budget");
@@ -18,6 +23,223 @@ namespace CitiesSkylinesAI
             UnlockManager.Feature.SecondLoan,
             UnlockManager.Feature.ThirdLoan,
         };
+
+        public static string SetTax(string zoneName, int rate)
+        {
+            if (!ToolsModifierControl.IsUnlocked(UnlockManager.Feature.Economy))
+                throw new InvalidOperationException("economy is not unlocked yet" + LockSuffix(FeatureMilestone(UnlockManager.Feature.Economy)));
+            if (!ToolsModifierControl.IsUnlocked(UnlockManager.Feature.Taxes))
+                throw new InvalidOperationException("taxes are not unlocked yet" + LockSuffix(FeatureMilestone(UnlockManager.Feature.Taxes)));
+            if (rate < MinTaxRate || rate > MaxTaxRate)
+                throw new ArgumentException($"tax rate must be between {MinTaxRate} and {MaxTaxRate}");
+
+            PositionData<ItemClass.Zone>? match = FindTaxZone(zoneName);
+            if (!match.HasValue)
+            {
+                string known = string.Join(", ", Array.ConvertAll(TaxZones, z => z.GetLocalizedName()));
+                throw new ArgumentException($"no tax zone called '{zoneName}'. Tax zones: {known}");
+            }
+
+            PositionData<ItemClass.Zone> zone = match.Value;
+            string title = zone.GetLocalizedName();
+            if (!ToolsModifierControl.IsUnlocked(zone.enumValue))
+                throw new InvalidOperationException($"'{title}' is not unlocked yet" + LockSuffix(ZoneMilestone(zone.enumValue)));
+
+            EconomyManager economy = Singleton<EconomyManager>.instance;
+            TaxTarget(zone.enumValue, out ItemClass.Service service, out ItemClass.SubService subService);
+            int before = economy.GetTaxRate(service, subService, ItemClass.Level.None);
+            ApplyTaxRate(economy, service, subService, rate);
+            int after = economy.GetTaxRate(service, subService, ItemClass.Level.None);
+
+            return CsaiJson.Ok("zone", title, "previous_rate", before, "rate", after);
+        }
+
+        public static string SetBudget(string serviceName, int percent)
+        {
+            if (!ToolsModifierControl.IsUnlocked(UnlockManager.Feature.Economy))
+                throw new InvalidOperationException("economy is not unlocked yet" + LockSuffix(FeatureMilestone(UnlockManager.Feature.Economy)));
+            if (!ToolsModifierControl.IsUnlocked(UnlockManager.Feature.Budget))
+                throw new InvalidOperationException("budgets are not unlocked yet" + LockSuffix(FeatureMilestone(UnlockManager.Feature.Budget)));
+            if (percent < MinBudgetPercent || percent > MaxBudgetPercent)
+                throw new ArgumentException($"budget must be between {MinBudgetPercent} and {MaxBudgetPercent}");
+
+            EconomyManager economy = Singleton<EconomyManager>.instance;
+            foreach (PositionData<ItemClass.Service> service in BudgetServices)
+            {
+                if (!IsBaseBudgetService(service.enumValue))
+                    continue;
+                string title = service.GetLocalizedNameBudget();
+                if (!string.Equals(title, serviceName, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!ToolsModifierControl.IsUnlocked(service.enumValue))
+                    throw new InvalidOperationException($"'{title}' is not unlocked yet" + LockSuffix(ServiceMilestone(service.enumValue)));
+                int before = economy.GetBudget(service.enumValue, ItemClass.SubService.None, night: false);
+                economy.SetBudget(service.enumValue, ItemClass.SubService.None, percent, night: false);
+                economy.SetBudget(service.enumValue, ItemClass.SubService.None, percent, night: true);
+                if (service.enumValue == ItemClass.Service.FireDepartment)
+                {
+                    economy.SetBudget(ItemClass.Service.Disaster, ItemClass.SubService.None, percent, night: false);
+                    economy.SetBudget(ItemClass.Service.Disaster, ItemClass.SubService.None, percent, night: true);
+                }
+                int after = economy.GetBudget(service.enumValue, ItemClass.SubService.None, night: false);
+                return CsaiJson.Ok("service", title, "previous_percent", before, "percent", after);
+            }
+
+            foreach (PositionData<ItemClass.SubService> subService in BudgetSubServices)
+            {
+                if (!IsBaseBudgetSubService(subService.enumValue))
+                    continue;
+                string title = subService.GetLocalizedNameBudget();
+                if (!string.Equals(title, serviceName, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!ToolsModifierControl.IsUnlocked(subService.enumValue))
+                    throw new InvalidOperationException($"'{title}' is not unlocked yet" + LockSuffix(SubServiceMilestone(subService.enumValue)));
+                int before = economy.GetBudget(ItemClass.Service.PublicTransport, subService.enumValue, night: false);
+                economy.SetBudget(ItemClass.Service.PublicTransport, subService.enumValue, percent, night: false);
+                economy.SetBudget(ItemClass.Service.PublicTransport, subService.enumValue, percent, night: true);
+                int after = economy.GetBudget(ItemClass.Service.PublicTransport, subService.enumValue, night: false);
+                return CsaiJson.Ok("service", title, "previous_percent", before, "percent", after);
+            }
+
+            throw new ArgumentException($"no budget service called '{serviceName}'. Services: {string.Join(", ", AllBaseBudgetNames().ToArray())}");
+        }
+
+        public static string TakeLoan(string bankOrSlot)
+        {
+            if (!ToolsModifierControl.IsUnlocked(UnlockManager.Feature.Economy))
+                throw new InvalidOperationException("economy is not unlocked yet" + LockSuffix(FeatureMilestone(UnlockManager.Feature.Economy)));
+            if (!ToolsModifierControl.IsUnlocked(UnlockManager.Feature.Loans))
+                throw new InvalidOperationException("loans are not unlocked yet" + LockSuffix(FeatureMilestone(UnlockManager.Feature.Loans)));
+
+            EconomyManager economy = Singleton<EconomyManager>.instance;
+            int index = FindLoanIndex(economy, bankOrSlot, out string bank);
+            if (!IsLoanUnlocked(index))
+                throw new InvalidOperationException($"'{bank}' (slot {index + 1}) is not unlocked yet" + LockSuffix(FeatureMilestone(LoanFeatures[index])));
+            if (economy.GetLoan(index, out EconomyManager.Loan _))
+                throw new InvalidOperationException($"you already have an active loan from {bank} (slot {index + 1})");
+            if (!economy.GetLoanInfo(index, out EconomyManager.LoanInfo[] offers) || offers == null || offers.Length == 0)
+                throw new InvalidOperationException($"no loan offer available from {bank} (slot {index + 1})");
+
+            EconomyManager.LoanInfo offer = offers[0];
+            bool took = RunBooleanCoroutine(economy.TakeNewLoan(index, offer.m_amount * 100, offer.m_interest * 100, offer.m_length));
+            if (!took)
+                throw new InvalidOperationException($"the game refused the loan from {bank} (slot {index + 1})");
+
+            long amountCents = (long)offer.m_amount * 100L;
+            long totalCents = amountCents + (long)offer.m_amount * offer.m_interest;
+            long weeklyCents = offer.m_length > 0 ? totalCents / offer.m_length : 0;
+            return CsaiJson.Ok(
+                "action", "take",
+                "slot", index + 1,
+                "bank", bank,
+                "amount_cents", amountCents,
+                "interest_pct", offer.m_interest,
+                "length_weeks", offer.m_length,
+                "weekly_cents", weeklyCents,
+                "total_cents", totalCents,
+                "money_cents", economy.LastCashAmount);
+        }
+
+        public static string RepayLoan(string bankOrSlot)
+        {
+            if (!ToolsModifierControl.IsUnlocked(UnlockManager.Feature.Economy))
+                throw new InvalidOperationException("economy is not unlocked yet" + LockSuffix(FeatureMilestone(UnlockManager.Feature.Economy)));
+            if (!ToolsModifierControl.IsUnlocked(UnlockManager.Feature.Loans))
+                throw new InvalidOperationException("loans are not unlocked yet" + LockSuffix(FeatureMilestone(UnlockManager.Feature.Loans)));
+
+            EconomyManager economy = Singleton<EconomyManager>.instance;
+            int index = FindLoanIndex(economy, bankOrSlot, out string bank);
+            if (!IsLoanUnlocked(index))
+                throw new InvalidOperationException($"'{bank}' (slot {index + 1}) is not unlocked yet" + LockSuffix(FeatureMilestone(LoanFeatures[index])));
+            if (!economy.GetLoan(index, out EconomyManager.Loan active))
+                throw new InvalidOperationException($"you do not have an active loan from {bank} (slot {index + 1})");
+
+            int amountLeft = active.m_amountLeft;
+            if (amountLeft > 0 && economy.PeekResource(EconomyManager.Resource.LoanAmount, amountLeft) != amountLeft)
+                throw new InvalidOperationException(Locale.Exists("TOOL_ERROR", "NotEnoughMoney") ? Locale.Get("TOOL_ERROR", "NotEnoughMoney") : "Not enough money!");
+
+            bool repaid = RunBooleanCoroutine(economy.PayLoanNow(index));
+            if (!repaid)
+                throw new InvalidOperationException($"the game did not repay the loan from {bank} (slot {index + 1})");
+
+            return CsaiJson.Ok(
+                "action", "repay",
+                "slot", index + 1,
+                "bank", bank,
+                "paid_cents", amountLeft,
+                "money_cents", economy.LastCashAmount);
+        }
+
+        private static PositionData<ItemClass.Zone>? FindTaxZone(string name)
+        {
+            foreach (PositionData<ItemClass.Zone> zone in TaxZones)
+                if (string.Equals(zone.GetLocalizedName(), name, StringComparison.OrdinalIgnoreCase))
+                    return zone;
+            return null;
+        }
+
+        private static void ApplyTaxRate(EconomyManager economy, ItemClass.Service service, ItemClass.SubService subService, int rate)
+        {
+            switch (subService)
+            {
+                case ItemClass.SubService.ResidentialLow:
+                    economy.SetTaxRate(service, ItemClass.SubService.ResidentialLow, ItemClass.Level.None, rate);
+                    economy.SetTaxRate(service, ItemClass.SubService.ResidentialLowEco, ItemClass.Level.None, rate);
+                    break;
+                case ItemClass.SubService.ResidentialHigh:
+                    economy.SetTaxRate(service, ItemClass.SubService.ResidentialHigh, ItemClass.Level.None, rate);
+                    economy.SetTaxRate(service, ItemClass.SubService.ResidentialHighEco, ItemClass.Level.None, rate);
+                    economy.SetTaxRate(service, ItemClass.SubService.ResidentialWallToWall, ItemClass.Level.None, rate);
+                    break;
+                case ItemClass.SubService.CommercialHigh:
+                    economy.SetTaxRate(service, ItemClass.SubService.CommercialHigh, ItemClass.Level.None, rate);
+                    economy.SetTaxRate(service, ItemClass.SubService.CommercialWallToWall, ItemClass.Level.None, rate);
+                    break;
+                default:
+                    economy.SetTaxRate(service, subService, ItemClass.Level.None, rate);
+                    break;
+            }
+        }
+
+        private static List<string> AllBaseBudgetNames()
+        {
+            List<string> names = new List<string>();
+            foreach (PositionData<ItemClass.Service> service in BudgetServices)
+                if (IsBaseBudgetService(service.enumValue))
+                    names.Add(service.GetLocalizedNameBudget());
+            foreach (PositionData<ItemClass.SubService> subService in BudgetSubServices)
+                if (IsBaseBudgetSubService(subService.enumValue))
+                    names.Add(subService.GetLocalizedNameBudget());
+            return names;
+        }
+
+        private static int FindLoanIndex(EconomyManager economy, string bankOrSlot, out string bankName)
+        {
+            List<string> known = new List<string>();
+            for (int index = 0; index < LoanFeatures.Length; index++)
+            {
+                string raw = economy.GetBankName(index);
+                if (string.IsNullOrEmpty(raw))
+                    continue;
+                string localized = (Locale.Exists("BANKNAME", raw) ? Locale.Get("BANKNAME", raw) : raw).Trim();
+                known.Add($"{index + 1} ({localized})");
+                if (string.Equals(bankOrSlot, (index + 1).ToString(), StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(bankOrSlot, localized, StringComparison.OrdinalIgnoreCase))
+                {
+                    bankName = localized;
+                    return index;
+                }
+            }
+            throw new ArgumentException($"no bank or loan slot called '{bankOrSlot}'. Banks: {string.Join(", ", known.ToArray())}");
+        }
+
+        private static bool RunBooleanCoroutine(IEnumerator<bool> routine)
+        {
+            bool result = false;
+            while (routine.MoveNext())
+                result = routine.Current;
+            return result;
+        }
 
         public static string Snapshot(bool includeDetails)
         {
@@ -136,7 +358,7 @@ namespace CitiesSkylinesAI
                 string rawBank = economy.GetBankName(index);
                 if (string.IsNullOrEmpty(rawBank))
                     continue;
-                string bank = Locale.Exists("BANKNAME", rawBank) ? Locale.Get("BANKNAME", rawBank) : rawBank;
+                string bank = (Locale.Exists("BANKNAME", rawBank) ? Locale.Get("BANKNAME", rawBank) : rawBank).Trim();
                 bool unlocked = IsLoanUnlocked(index);
                 if (!unlocked)
                 {

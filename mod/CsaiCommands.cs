@@ -163,6 +163,21 @@ namespace CitiesSkylinesAI
             return CsaiSimulationThread.Run(() => CsaiEconomy.Snapshot(includeDetails));
         }
 
+        public static string SetTax(string zone, int rate)
+        {
+            return CsaiSimulationThread.Run(() => CsaiEconomy.SetTax(zone, rate));
+        }
+
+        public static string SetBudget(string service, int percent)
+        {
+            return CsaiSimulationThread.Run(() => CsaiEconomy.SetBudget(service, percent));
+        }
+
+        public static string Loan(bool take, string bankOrSlot)
+        {
+            return CsaiSimulationThread.Run(() => take ? CsaiEconomy.TakeLoan(bankOrSlot) : CsaiEconomy.RepayLoan(bankOrSlot));
+        }
+
         public static string InfoViewLegend(LookOverlay overlay)
         {
             return CsaiSimulationThread.Run(() => CsaiJson.Ok("legend", CsaiInfoViews.Legend(overlay)));

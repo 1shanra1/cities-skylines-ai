@@ -8,7 +8,7 @@ from pathlib import Path
 from build_menu import BuildingType, details, front_heading, game_rotation, parse_building_types
 from cli import FACING_POSITIVE_Z, STRAIGHT_DOWN, parse_arguments
 from collisions import collision_lines
-from economy import format_economy, format_signed_whole
+from economy import format_cents, format_economy, format_signed_whole
 from map_grid import TILE_METRES, GroundArea, append_legend, buildable_area, draw_grid, draw_tiles, tiles_from
 from network_lines import CONTINUES_OUTSIDE, Line, NetworkGraph, parse_junctions, parse_segments
 from problems import STATE_FOLDER_VARIABLE, changes, full_list, last_reported, parse_problems, remember
@@ -391,6 +391,27 @@ def economy(arguments: argparse.Namespace) -> str:
     return format_economy(send("economy", mode), details=arguments.details)
 
 
+def set_tax(arguments: argparse.Namespace) -> str:
+    answer = send("set_tax", arguments.zone, arguments.rate)
+    return f"Set {answer['zone']} tax rate from {answer['previous_rate']}% to {answer['rate']}%."
+
+
+def set_budget(arguments: argparse.Namespace) -> str:
+    answer = send("set_budget", arguments.service, arguments.percent)
+    return f"Set {answer['service']} budget from {answer['previous_percent']}% to {answer['percent']}%."
+
+
+def loan(arguments: argparse.Namespace) -> str:
+    answer = send("loan", arguments.action, arguments.bank)
+    money = format_money(answer["money_cents"])
+    if answer["action"] == "take":
+        return (f"Took {answer['bank']} loan (slot {answer['slot']}): "
+                f"+{format_cents(answer['amount_cents'])} at {answer['interest_pct']}% for {answer['length_weeks']} weeks "
+                f"({format_cents(answer['weekly_cents'])}/week, total {format_cents(answer['total_cents'])}). "
+                f"Money is now {money}.")
+    return f"Repaid {answer['bank']} loan (slot {answer['slot']}) for {format_cents(answer['paid_cents'])}. Money is now {money}."
+
+
 def problem_changes() -> list[str]:
     now = parse_problems(send("problems")["problems"])
     lines = changes(last_reported(), now)
@@ -606,6 +627,9 @@ COMMANDS = {
     "zone_types": zone_types,
     "zone": zone,
     "buy_tile": buy_tile,
+    "set_tax": set_tax,
+    "set_budget": set_budget,
+    "loan": loan,
 }
 
 

@@ -102,6 +102,18 @@ def add_action_commands(commands) -> None:
     add_point_arg(tile, "--at", "any ground point inside the tile", required=True)
     add_preview_arg(tile, "report price, terrain, connections and resources without buying")
 
+    tax = add_command(commands, "set_tax", "set the tax rate (1% to 29%) for a zone type", SET_TAX_GUIDE)
+    tax.add_argument("zone", help="zone name as shown in csai economy, for example 'Low Density Residential Zone'")
+    tax.add_argument("rate", type=int, help="integer tax rate percentage from 1 to 29")
+
+    budget = add_command(commands, "set_budget", "set the budget (50% to 150%) for a service or transit mode", SET_BUDGET_GUIDE)
+    budget.add_argument("service", help="service or transit name as shown in csai economy, for example 'Electricity'")
+    budget.add_argument("percent", type=int, help="integer budget percentage from 50 to 150")
+
+    loan_cmd = add_command(commands, "loan", "take an available bank loan or repay an active loan early", LOAN_GUIDE)
+    loan_cmd.add_argument("action", choices=("take", "repay"), help="whether to take a loan or repay an active one")
+    loan_cmd.add_argument("bank", help="loan slot number (1, 2 or 3) or bank name as shown in csai economy")
+
 
 def validate_arguments(parser: argparse.ArgumentParser, arguments: argparse.Namespace) -> None:
     if arguments.command == "zone":
@@ -386,3 +398,35 @@ Office by level, Public Transport profit by mode, Tourism and Road Tolls).
 
 All income and expense figures are rolling weekly rates (₡/week) shown to two
 decimal places, matching the Economy panel."""
+
+
+SET_TAX_GUIDE = """\
+Set the tax rate for one zone type, from 1% to 29%. csai economy lists all
+six zone names, their current rates and whether each one is unlocked.
+
+Examples:
+  csai set_tax "Low Density Residential Zone" 12
+  csai set_tax "Industrial Zone" 10"""
+
+
+SET_BUDGET_GUIDE = """\
+Set the funding percentage for one service or public transport mode, from 50%
+to 150%. csai economy lists the services, their current budgets, weekly costs
+and whether each one is unlocked.
+
+With the day/night cycle off, this sets both day and night sliders together.
+
+Examples:
+  csai set_budget "Electricity" 110
+  csai set_budget "Water & Sewage" 85"""
+
+
+LOAN_GUIDE = """\
+Take an available bank loan or repay an active loan early. csai economy lists
+the three banks, their slot numbers, terms, remaining payoff and whether each
+slot is unlocked.
+
+Examples:
+  csai loan take 1
+  csai loan take "Silver Sunset Bank"
+  csai loan repay 1"""
