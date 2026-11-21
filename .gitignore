@@ -19,3 +19,9 @@ decompiled/
 
 # Eval run output (screenshots, logs)
 runs/
+
+# Local docs, diagrams, worktrees, and ad-hoc screenshots
+docs/
+.claude/worktrees/
+/look.png
+/map.png
