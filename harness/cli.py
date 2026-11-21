@@ -59,11 +59,12 @@ def add_view_commands(commands) -> None:
     econ = add_command(commands, "economy", "income, expenses, tax rates, service budgets and loans", ECONOMY_GUIDE)
     econ.add_argument("--details", action="store_true", help="include per-level zone, transit mode, tourism and road-toll breakdowns")
 
-    inspect_cmd = add_command(commands, "inspect", "read a building or road's info window", INSPECT_GUIDE)
+    inspect_cmd = add_command(commands, "inspect", "read a building, road or junction's info window", INSPECT_GUIDE)
     inspect_target = inspect_cmd.add_mutually_exclusive_group(required=True)
     add_point_arg(inspect_target, "--at", "ground point to inspect")
     inspect_target.add_argument("--segment", type=int, metavar="ID", help="network segment id to inspect")
     inspect_target.add_argument("--building", type=int, metavar="ID", help="building id to inspect")
+    inspect_target.add_argument("--junction", type=int, metavar="ID", help="junction id to inspect (from csai find or csai inspect --segment)")
     inspect_cmd.add_argument("--layer", choices=BULLDOZE_LAYERS, help="which layer to hit with --at (default: surface)")
 
 
@@ -106,6 +107,20 @@ def add_action_commands(commands) -> None:
     reverse_target.add_argument("--line", type=int, metavar="ID", help="line id or any segment id along a continuous one-way line to reverse together")
     add_point_arg(reverse_target, "--at", "ground point on the one-way road to reverse")
     reverse.add_argument("--layer", choices=UPGRADE_LAYERS, help="which layer to hit with --at (default: surface)")
+
+    junction_cmd = add_command(commands, "set_junction", "toggle traffic lights or a stop sign at a junction", SET_JUNCTION_GUIDE)
+    junction_cmd.add_argument("junction_id", type=int, metavar="ID", help="junction id (from csai find or csai inspect)")
+    junction_action = junction_cmd.add_mutually_exclusive_group(required=True)
+    junction_action.add_argument("--lights", choices=("on", "off"), help="turn traffic lights on or off at this junction")
+    junction_action.add_argument("--stop-sign", choices=("on", "off"), help="place or remove a stop sign on one incoming segment (requires --segment)")
+    junction_cmd.add_argument("--segment", type=int, metavar="SEG_ID", help="incoming segment id for --stop-sign")
+
+    priority_cmd = add_command(commands, "priority_road", "enable or disable Priority Road across a named street", PRIORITY_ROAD_GUIDE)
+    priority_cmd.add_argument("state", choices=("on", "off"), help="whether to enable or disable Priority Road")
+    priority_target = priority_cmd.add_mutually_exclusive_group(required=True)
+    priority_target.add_argument("--segment", type=int, metavar="ID", help="any segment id on the named street")
+    add_point_arg(priority_target, "--at", "ground point on the named street")
+    priority_cmd.add_argument("--layer", choices=UPGRADE_LAYERS, help="which layer to hit with --at (default: surface)")
 
     menu = add_command(commands, "building_types", "list the buildings in the build menu, unlocked and locked")
     menu.add_argument("name", nargs="?", help="show one building's full description")
@@ -175,8 +190,13 @@ def validate_arguments(parser: argparse.ArgumentParser, arguments: argparse.Name
             parser.error("zone takes either --from and --to, or --fill")
         if not arguments.fill and not (arguments.start and arguments.end):
             parser.error("a rectangle needs both --from and --to")
-    if arguments.command in ("bulldoze", "inspect", "upgrade_network", "reverse_road") and arguments.layer and not arguments.at:
+    if arguments.command in ("bulldoze", "inspect", "upgrade_network", "reverse_road", "priority_road") and arguments.layer and not arguments.at:
         parser.error("--layer can only be used with --at")
+    if arguments.command == "set_junction":
+        if arguments.stop_sign is not None and arguments.segment is None:
+            parser.error("--stop-sign requires --segment SEG_ID")
+        if arguments.segment is not None and arguments.stop_sign is None:
+            parser.error("--segment can only be used with --stop-sign")
     if arguments.command == "look" and arguments.tab and not arguments.view:
         parser.error("--tab can only be used with --view")
     if arguments.command == "info" and arguments.guide and not arguments.view:
@@ -483,6 +503,43 @@ Examples:
   csai reverse_road --at 740 -100"""
 
 
+SET_JUNCTION_GUIDE = """\
+Toggle traffic lights or a per-leg stop sign at an intersection, matching the
+game's Traffic Routes -> Junctions tab.
+
+  --lights on|off
+      Turn traffic lights on or off at the junction (roads only; refused on
+      road-rail crossings and pedestrian-free highway forks).
+  --stop-sign on|off --segment SEG_ID
+      Place or remove a stop sign on one incoming road (or yield sign on a
+      train/metro track) entering this junction. Traffic lights must be off
+      first before toggling stop signs.
+
+Use csai inspect --junction ID first to see each leg's segment id, direction,
+and current traffic light / stop sign state.
+
+Examples:
+  csai inspect --junction 14560
+  csai set_junction 14560 --lights on
+  csai set_junction 14560 --lights off
+  csai set_junction 14560 --stop-sign on --segment 21786"""
+
+
+PRIORITY_ROAD_GUIDE = """\
+Enable or disable Priority Road across a whole named street, matching the
+Priority Road toggle in the road info panel and Traffic Routes -> Adjust Roads.
+
+Enabling Priority Road places stop signs on every intersecting side road along
+that named street; disabling clears them. Note that in Cities: Skylines,
+Priority Road does NOT automatically remove traffic lights — if any junctions
+along the street still have traffic lights on, the output lists them so you can
+turn them off with csai set_junction ID --lights off.
+
+Examples:
+  csai priority_road on --segment 1684
+  csai priority_road off --at 700 208"""
+
+
 LOOK_GUIDE = """\
 Save a square picture of part of the map as a PNG, then open it to look at it.
 
@@ -603,16 +660,18 @@ Examples:
 
 
 INSPECT_GUIDE = """\
-Read the info window for one building or road/network segment, the same details
-a player sees when clicking it in the game.
+Read the info window for one building, road/network segment or junction, the
+same details a player sees when clicking it in the game.
 
-Choose the target in one of three ways:
+Choose the target in one of four ways:
   --at X Z       the object on top at that ground point, from straight above.
                  Ignores trees and props.
   --building ID  a specific building (an id from csai place_building,
                  csai problems or a collision message)
   --segment ID   a specific network segment (an id from csai find --segments
                  or a collision message)
+  --junction ID  a specific junction (an id from csai find or csai inspect
+                 --segment), showing traffic lights, stop signs and each leg
 
 --layer LAYER (with --at only)
   surface   roads, power lines, bridges and buildings (the default)
@@ -622,7 +681,8 @@ Choose the target in one of three ways:
 Examples:
   csai inspect --building 124
   csai inspect --at 240 -320
-  csai inspect --segment 412"""
+  csai inspect --segment 412
+  csai inspect --junction 14560"""
 
 
 SWITCH_BUILDING_GUIDE = """\

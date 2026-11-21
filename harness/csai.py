@@ -897,6 +897,8 @@ def inspect_object(arguments: argparse.Namespace) -> str:
         answer = send("inspect_at", *arguments.at, arguments.layer or "surface")
     elif arguments.segment is not None:
         answer = send("inspect_segment", arguments.segment)
+    elif arguments.junction is not None:
+        answer = send("inspect_junction", arguments.junction)
     else:
         answer = send("inspect_building", arguments.building)
     if not answer["found"]:
@@ -907,6 +909,8 @@ def inspect_object(arguments: argparse.Namespace) -> str:
 def nothing_to_inspect(arguments: argparse.Namespace) -> str:
     if arguments.segment is not None:
         return f"There is no network segment {arguments.segment}."
+    if arguments.junction is not None:
+        return f"There is no junction {arguments.junction}."
     if arguments.building is not None:
         return f"There is no building {arguments.building}."
     layer = arguments.layer or "surface"
@@ -914,6 +918,79 @@ def nothing_to_inspect(arguments: argparse.Namespace) -> str:
     if layer == "surface":
         return f"Nothing to inspect at {where}."
     return f"Nothing to inspect at {where} on the {layer} layer."
+
+
+def set_junction(arguments: argparse.Namespace) -> str:
+    if arguments.lights is not None:
+        answer = send("set_junction_lights", arguments.junction_id, arguments.lights)
+        if not answer["found"]:
+            raise GameError(f"There is no junction {arguments.junction_id}.")
+        where = format_point(answer["x"], answer["z"])
+        state = "on" if answer["is_on"] else "off"
+        if answer["was_on"] == answer["is_on"]:
+            lines = [f"Junction {answer['junction_id']} at {where} already has traffic lights {state}."]
+        else:
+            lines = [f"Turned traffic lights {state} at junction {answer['junction_id']} at {where}."]
+        stop_count = answer["stop_sign_count"]
+        if stop_count > 0:
+            noun = "leg" if stop_count == 1 else "legs"
+            if answer["is_on"]:
+                lines.append(f"Note: {stop_count} incoming {noun} have stop signs that will be ignored while traffic lights are on.")
+            else:
+                lines.append(f"Note: {stop_count} incoming {noun} have stop signs that are now active.")
+        return "\n".join(lines)
+
+    answer = send("set_junction_stop_sign", arguments.junction_id, arguments.segment, arguments.stop_sign)
+    if not answer["found"]:
+        if answer.get("missing") == "segment":
+            raise GameError(f"There is no network segment {arguments.segment}.")
+        raise GameError(f"There is no junction {arguments.junction_id}.")
+    where = format_point(answer["x"], answer["z"])
+    leg = f"segment {answer['segment_id']} ({answer['street']})"
+    if answer["was_on"] == answer["is_on"]:
+        state = "already has a stop sign" if answer["is_on"] else "already has no stop sign"
+        return f"At junction {answer['junction_id']} {where}, {leg} {state}."
+    verb = "Placed stop sign on" if answer["is_on"] else "Removed stop sign from"
+    return f"{verb} {leg} entering junction {answer['junction_id']} at {where}."
+
+
+def priority_road(arguments: argparse.Namespace) -> str:
+    if arguments.at:
+        layer = arguments.layer or "surface"
+        answer = send("priority_road_at", *arguments.at, layer, arguments.state)
+    else:
+        answer = send("priority_road_id", arguments.segment, arguments.state)
+    if not answer["found"]:
+        if arguments.at:
+            layer = arguments.layer or "surface"
+            where = format_point(*arguments.at)
+            msg = f"No road segment found at {where}." if layer == "surface" else f"No road segment found at {where} on the {layer} layer."
+        else:
+            msg = f"There is no network segment {arguments.segment}."
+        raise GameError(msg)
+
+    street = answer["street"]
+    changed = answer["side_legs_changed"]
+    junctions = answer["junction_count"]
+    j_noun = "junction" if junctions == 1 else "junctions"
+    l_noun = "side-road leg" if changed == 1 else "side-road legs"
+    if answer["was_priority"] == answer["is_priority"] and changed == 0:
+        state = "already a priority road" if answer["is_priority"] else "not a priority road"
+        lines = [f"{street} is {state}."]
+    elif answer["is_priority"]:
+        lines = [f"Enabled priority road on {street} (placed stop signs on {changed} {l_noun} across {junctions} {j_noun})."]
+    else:
+        lines = [f"Disabled priority road on {street} (cleared stop signs on {changed} {l_noun} across {junctions} {j_noun})."]
+
+    signalized = answer.get("signalized_junctions") or []
+    if answer["is_priority"] and signalized:
+        ids = ", ".join(str(j) for j in signalized)
+        j_word = "junction" if len(signalized) == 1 else "junctions"
+        lines.append(
+            f"Warning: traffic lights are still on at {j_word} {ids}. "
+            "Cars ignore stop signs wherever traffic lights are on — turn them off with csai set_junction <ID> --lights off if you want priority stop signs to take effect there."
+        )
+    return "\n".join(lines)
 
 
 def switch_building(arguments: argparse.Namespace) -> str:
@@ -1020,6 +1097,8 @@ COMMANDS = {
     "build_network": build_network,
     "upgrade_network": upgrade_network,
     "reverse_road": reverse_road,
+    "set_junction": set_junction,
+    "priority_road": priority_road,
     "building_types": building_types,
     "place_building": place_building,
     "switch_building": switch_building,

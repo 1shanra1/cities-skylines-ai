@@ -670,6 +670,41 @@ namespace CitiesSkylinesAI
             return CsaiSimulationThread.Run(() => CsaiInspect.Building((ushort)id));
         }
 
+        public static string InspectJunction(int id)
+        {
+            if (id <= 0 || id > ushort.MaxValue)
+                return CsaiJson.Ok("found", false, "kind", "");
+            return CsaiSimulationThread.Run(() => CsaiJunctions.Inspect((ushort)id));
+        }
+
+        public static string SetJunctionLights(int junctionId, bool turnOn)
+        {
+            if (junctionId <= 0 || junctionId > ushort.MaxValue)
+                return CsaiJson.Ok("found", false);
+            return CsaiSimulationThread.Run(() => CsaiJunctions.SetTrafficLights((ushort)junctionId, turnOn));
+        }
+
+        public static string SetJunctionStopSign(int junctionId, int segmentId, bool turnOn)
+        {
+            if (junctionId <= 0 || junctionId > ushort.MaxValue)
+                return CsaiJson.Ok("found", false, "missing", "junction");
+            if (segmentId <= 0 || segmentId > ushort.MaxValue)
+                return CsaiJson.Ok("found", false, "missing", "segment");
+            return CsaiSimulationThread.Run(() => CsaiJunctions.SetStopSign((ushort)junctionId, (ushort)segmentId, turnOn));
+        }
+
+        public static string PriorityRoadById(int segmentId, bool enable)
+        {
+            if (segmentId <= 0 || segmentId > ushort.MaxValue)
+                return CsaiJson.Ok("found", false);
+            return CsaiSimulationThread.Run(() => CsaiJunctions.SetPriorityRoadById((ushort)segmentId, enable));
+        }
+
+        public static string PriorityRoadAt(Vector2 at, TargetLayer layer, bool enable)
+        {
+            return CsaiSimulationThread.Run(() => CsaiJunctions.SetPriorityRoadAt(at, layer, enable));
+        }
+
         public static string SwitchBuildingById(int id, bool turnOn)
         {
             if (id <= 0 || id > ushort.MaxValue)

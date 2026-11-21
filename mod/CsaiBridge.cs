@@ -124,6 +124,22 @@ namespace CitiesSkylinesAI
                 id: arguments.Integer(0)) },
             { "inspect_building", arguments => CsaiCommands.InspectBuilding(
                 id: arguments.Integer(0)) },
+            { "inspect_junction", arguments => CsaiCommands.InspectJunction(
+                id: arguments.Integer(0)) },
+            { "set_junction_lights", arguments => CsaiCommands.SetJunctionLights(
+                junctionId: arguments.Integer(0),
+                turnOn: arguments.Flag(1, "on", "off")) },
+            { "set_junction_stop_sign", arguments => CsaiCommands.SetJunctionStopSign(
+                junctionId: arguments.Integer(0),
+                segmentId: arguments.Integer(1),
+                turnOn: arguments.Flag(2, "on", "off")) },
+            { "priority_road_id", arguments => CsaiCommands.PriorityRoadById(
+                segmentId: arguments.Integer(0),
+                enable: arguments.Flag(1, "on", "off")) },
+            { "priority_road_at", arguments => CsaiCommands.PriorityRoadAt(
+                at: arguments.Point(0),
+                layer: arguments.Choice<TargetLayer>(2),
+                enable: arguments.Flag(3, "on", "off")) },
             { "switch_building_id", arguments => CsaiCommands.SwitchBuildingById(
                 id: arguments.Integer(0),
                 turnOn: arguments.Flag(1, "on", "off")) },

@@ -17,6 +17,8 @@ def format_inspect(answer: dict) -> str:
         return format_zoned_building(answer)
     if kind == "segment":
         return format_segment(answer)
+    if kind == "junction":
+        return format_junction(answer)
     raise ValueError(f"unsupported inspect kind '{kind}'")
 
 
@@ -199,6 +201,60 @@ def format_segment(answer: dict) -> str:
         details = f"{count} {noun}, {control}" if control else f"{count} {noun}"
         height = f", {format_elevation(elev)}" if (has_height or elev != 0) else ""
         lines.append(f"  {junction_id} at ({x}, {z}){height} ({details})")
+
+    lines += ["", *format_problem_lines(answer["problems"])]
+    return "\n".join(lines)
+
+
+def format_junction(answer: dict) -> str:
+    lines = [f"Junction {answer['id']}"]
+    position = f"({answer['x']:.1f}, {answer['z']:.1f}), {format_elevation(answer['elevation'])}"
+    lines.append(f"Position: {position} (outside owned area)" if answer["out_of_area"] else f"Position: {position}")
+    count = answer["segment_count"]
+    if answer["is_junction"]:
+        lines.append(f"Type: {answer['network_type']} ({count}-way junction)")
+    else:
+        noun = "segment" if count == 1 else "segments"
+        lines.append(f"Type: {answer['network_type']} (not a junction, {count} {noun})")
+
+    if answer["is_junction"]:
+        lights_state = "on" if answer["traffic_lights"] else "off"
+        if answer["can_toggle_lights"]:
+            lines.append(f"Traffic lights: {lights_state} (can be toggled)")
+        elif answer["lights_reason"]:
+            lines.append(f"Traffic lights: {lights_state} ({answer['lights_reason']})")
+        else:
+            lines.append(f"Traffic lights: {lights_state}")
+
+        if answer["can_toggle_stop_signs"]:
+            lines.append("Stop signs: allowed")
+        elif answer["traffic_lights"] and answer["stop_signs_when_lights_off"]:
+            lines.append("Stop signs: inactive while traffic lights are on (turn lights off first to edit)")
+        elif answer["stop_signs_reason"]:
+            lines.append(f"Stop signs: not available ({answer['stop_signs_reason']})")
+        else:
+            lines.append("Stop signs: not available")
+
+    if answer["legs"]:
+        lines += ["", "Legs:"]
+        lights_on = answer["traffic_lights"]
+        for row in answer["legs"]:
+            seg_id, street, seg_type, flow, has_stop, eligible = row.split(FIELD_SEPARATOR)
+            flow_label = {
+                "two-way": "two-way, incoming + outgoing",
+                "incoming": "one-way incoming",
+                "outgoing": "one-way outgoing only",
+                "none": "no vehicle lanes",
+            }.get(flow, flow)
+            if has_stop == "1":
+                stop_label = "stop sign (ignored while traffic lights are on)" if lights_on else "stop sign"
+            elif eligible == "1":
+                stop_label = "no stop sign"
+            elif flow == "outgoing":
+                stop_label = "outgoing only (no stop sign)"
+            else:
+                stop_label = "no stop sign"
+            lines.append(f"  segment {seg_id}: {street} ({seg_type}, {flow_label}) — {stop_label}")
 
     lines += ["", *format_problem_lines(answer["problems"])]
     return "\n".join(lines)
