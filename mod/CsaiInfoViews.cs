@@ -203,6 +203,18 @@ namespace CitiesSkylinesAI
             },
             new InfoViewSpec
             {
+                Slug = "levels",
+                Mode = InfoManager.InfoMode.BuildingLevel,
+                TitleKey = "INFO_LEVELS_TITLE",
+                FallbackTitle = "Levels",
+                HasStats = true,
+                DefaultSubMode = InfoManager.SubInfoMode.Default,
+                Tabs = new InfoTabSpec[0],
+                Stats = LevelsPanel,
+                Legend = _ => LevelsLegend(),
+            },
+            new InfoViewSpec
+            {
                 Slug = "wind",
                 Mode = InfoManager.InfoMode.Wind,
                 TitleKey = "INFO_WIND_TITLE",
@@ -251,6 +263,54 @@ namespace CitiesSkylinesAI
             },
             new InfoViewSpec
             {
+                Slug = "fire_safety",
+                Mode = InfoManager.InfoMode.FireSafety,
+                TitleKey = "INFO_FIRE_TITLE",
+                FallbackTitle = "Fire Safety",
+                HasStats = true,
+                DefaultSubMode = InfoManager.SubInfoMode.Default,
+                Tabs = new InfoTabSpec[0],
+                Stats = FireSafetyPanel,
+                Legend = _ => FireSafetyLegend(),
+            },
+            new InfoViewSpec
+            {
+                Slug = "crime",
+                Mode = InfoManager.InfoMode.CrimeRate,
+                TitleKey = "INFO_CRIMERATE_TITLE",
+                FallbackTitle = "Crime",
+                HasStats = true,
+                DefaultSubMode = InfoManager.SubInfoMode.Default,
+                Tabs = new InfoTabSpec[0],
+                Stats = CrimePanel,
+                Legend = _ => CrimeLegend(),
+            },
+            new InfoViewSpec
+            {
+                Slug = "transport",
+                Mode = InfoManager.InfoMode.Transport,
+                TitleKey = "INFO_PUBLICTRANSPORT_TITLE",
+                FallbackTitle = "Transport",
+                HasStats = true,
+                DefaultSubMode = InfoManager.SubInfoMode.Default,
+                Tabs = new InfoTabSpec[0],
+                Stats = TransportPanel,
+                Legend = _ => TransportLegend(),
+            },
+            new InfoViewSpec
+            {
+                Slug = "population",
+                Mode = InfoManager.InfoMode.Density,
+                TitleKey = "INFO_POPULATION_TITLE",
+                FallbackTitle = "Population",
+                HasStats = true,
+                DefaultSubMode = InfoManager.SubInfoMode.Default,
+                Tabs = new InfoTabSpec[0],
+                Stats = PopulationPanel,
+                Legend = _ => PopulationLegend(),
+            },
+            new InfoViewSpec
+            {
                 Slug = "outside_connections",
                 Mode = InfoManager.InfoMode.Connections,
                 TitleKey = "INFO_CONNECTIONS_TITLE",
@@ -264,6 +324,85 @@ namespace CitiesSkylinesAI
                 },
                 Stats = OutsideConnectionsPanel,
                 Legend = OutsideConnectionsLegend,
+            },
+            new InfoViewSpec
+            {
+                Slug = "land_value",
+                Mode = InfoManager.InfoMode.LandValue,
+                TitleKey = "INFO_LANDVALUE_TITLE",
+                FallbackTitle = "Land Value",
+                HasStats = true,
+                DefaultSubMode = InfoManager.SubInfoMode.Default,
+                Tabs = new InfoTabSpec[0],
+                Stats = LandValuePanel,
+                Legend = _ => LandValueLegend(),
+            },
+            new InfoViewSpec
+            {
+                Slug = "natural_resources",
+                Mode = InfoManager.InfoMode.NaturalResources,
+                TitleKey = "INFO_RES_TITLE",
+                FallbackTitle = "Natural Resources",
+                HasStats = true,
+                DefaultSubMode = InfoManager.SubInfoMode.Default,
+                Tabs = new InfoTabSpec[0],
+                Stats = NaturalResourcesPanel,
+                Legend = _ => NaturalResourcesLegend(),
+            },
+            new InfoViewSpec
+            {
+                Slug = "districts",
+                Mode = InfoManager.InfoMode.Districts,
+                TitleKey = "",
+                FallbackTitle = "Districts",
+                HasStats = false,
+                DefaultSubMode = InfoManager.SubInfoMode.Default,
+                Tabs = new InfoTabSpec[0],
+                Stats = null,
+                Legend = _ => new LegendRow[0],
+            },
+            new InfoViewSpec
+            {
+                Slug = "leisure",
+                Mode = InfoManager.InfoMode.Entertainment,
+                TitleKey = "INFO_ENTERTAINMENT_TITLE",
+                FallbackTitle = "Leisure",
+                HasStats = false,
+                DefaultSubMode = InfoManager.SubInfoMode.Default,
+                Tabs = new[]
+                {
+                    new InfoTabSpec { Slug = "unique_buildings", Title = "Unique Buildings", SubMode = InfoManager.SubInfoMode.Default },
+                    new InfoTabSpec
+                    {
+                        Slug = "parks",
+                        Title = "Parks & Plazas",
+                        SubMode = InfoManager.SubInfoMode.WaterPower,
+                        IsUnlocked = () => ToolsModifierControl.IsUnlocked(ItemClass.Service.Beautification),
+                        Milestone = () => CsaiEconomy.ServiceMilestone(ItemClass.Service.Beautification),
+                    },
+                    new InfoTabSpec
+                    {
+                        Slug = "libraries",
+                        Title = "Libraries",
+                        SubMode = InfoManager.SubInfoMode.PipeWater,
+                        IsUnlocked = () => ToolsModifierControl.IsUnlocked(ItemClass.Service.Beautification),
+                        Milestone = () => CsaiEconomy.ServiceMilestone(ItemClass.Service.Beautification),
+                    },
+                },
+                Stats = null,
+                Legend = LeisureLegend,
+            },
+            new InfoViewSpec
+            {
+                Slug = "terrain_heights",
+                Mode = InfoManager.InfoMode.TerrainHeight,
+                TitleKey = "",
+                FallbackTitle = "Terrain Heights",
+                HasStats = false,
+                DefaultSubMode = InfoManager.SubInfoMode.Default,
+                Tabs = new InfoTabSpec[0],
+                Stats = null,
+                Legend = _ => TerrainHeightLegend(),
             },
             new InfoViewSpec
             {
@@ -281,6 +420,22 @@ namespace CitiesSkylinesAI
                 },
                 Stats = null,
                 Legend = TrafficRoutesLegend,
+            },
+            new InfoViewSpec
+            {
+                Slug = "tourism",
+                Mode = InfoManager.InfoMode.Tourism,
+                TitleKey = "INFO_CONNECTIONS_TOURISTS",
+                FallbackTitle = "Tourism",
+                HasStats = true,
+                DefaultSubMode = InfoManager.SubInfoMode.Default,
+                Tabs = new[]
+                {
+                    new InfoTabSpec { Slug = "tourists", Title = "Tourists", SubMode = InfoManager.SubInfoMode.Default },
+                    new InfoTabSpec { Slug = "attractiveness", Title = "Attractiveness", SubMode = InfoManager.SubInfoMode.WaterPower },
+                },
+                Stats = TourismPanel,
+                Legend = TourismLegend,
             },
             new InfoViewSpec
             {
@@ -903,6 +1058,320 @@ namespace CitiesSkylinesAI
                 LegendRow.Gradient("Commercial Vacancies", "0%", "100%", 0, neutral, Color.Lerp(zones[4], zones[5], 0.5f)),
                 LegendRow.Gradient("Industrial Vacancies", "0%", "100%", 0, neutral, zones[6]),
                 LegendRow.Gradient("Office Vacancies", "0%", "100%", 0, neutral, zones[7]),
+            };
+        }
+
+        private static string[] LevelsPanel()
+        {
+            District city = Singleton<DistrictManager>.instance.m_districts.m_buffer[0];
+            int[] res = new int[5];
+            int[] com = new int[3];
+            int[] ind = new int[3];
+            int[] off = new int[3];
+            city.m_residentialData.GetLevelPercentages(res);
+            city.m_commercialData.GetLevelPercentages(com);
+            city.m_industrialData.GetLevelPercentages(ind);
+            city.m_officeData.GetLevelPercentages(off);
+            return new[]
+            {
+                Locale.Get("INFO_LEVELS_TITLE"),
+                FormatLevels(Locale.Get("INFO_LEVELS_RESIDENTIAL"), res),
+                FormatLevels(Locale.Get("INFO_LEVELS_COMMERCIAL"), com),
+                FormatLevels(Locale.Get("INFO_LEVELS_INDUSTRIAL"), ind),
+                FormatLevels(Locale.Get("INFO_LEVELS_OFFICES"), off),
+            };
+        }
+
+        private static string FormatLevels(string label, int[] levels)
+        {
+            string[] parts = new string[levels.Length];
+            for (int i = 0; i < levels.Length; i++)
+                parts[i] = $"L{i + 1} {levels[i]}%";
+            return $"  {label}: {string.Join(", ", parts)}";
+        }
+
+        private static LegendRow[] LevelsLegend()
+        {
+            Color neutral = Singleton<InfoManager>.instance.m_properties.m_neutralColor;
+            Color[] zones = Singleton<ZoneManager>.instance.m_properties.m_zoneColors;
+            Color resEnd = Color.Lerp(zones[2], zones[3], 0.5f) * 0.5f;
+            Color comEnd = Color.Lerp(zones[4], zones[5], 0.5f) * 0.5f;
+            Color indEnd = zones[6] * 0.5f;
+            Color offEnd = zones[7] * 0.5f;
+            return new[]
+            {
+                LegendRow.Gradient(Locale.Get("INFO_LEVELS_RESIDENTIAL"), "L1", "L5", 5, Color.Lerp(neutral, resEnd, 0.2f), resEnd),
+                LegendRow.Gradient(Locale.Get("INFO_LEVELS_COMMERCIAL"), "L1", "L3", 3, Color.Lerp(neutral, comEnd, 0.333f), comEnd),
+                LegendRow.Gradient(Locale.Get("INFO_LEVELS_INDUSTRIAL"), "L1", "L3", 3, Color.Lerp(neutral, indEnd, 0.333f), indEnd),
+                LegendRow.Gradient(Locale.Get("INFO_LEVELS_OFFICES"), "L1", "L3", 3, Color.Lerp(neutral, offEnd, 0.333f), offEnd),
+            };
+        }
+
+        private static string[] FireSafetyPanel()
+        {
+            Singleton<ImmaterialResourceManager>.instance.CheckTotalResource(ImmaterialResourceManager.Resource.FireHazard, out int total);
+            total = Mathf.Clamp(total, 0, 100);
+            return new[]
+            {
+                Locale.Get("INFO_FIRE_TITLE"),
+                $"{Locale.Get("INFO_FIRE_SAFETY")} - {total}%",
+            };
+        }
+
+        private static LegendRow[] FireSafetyLegend()
+        {
+            InfoProperties.ModeProperties c = ModeColours(InfoManager.InfoMode.FireSafety);
+            CoverageProperties cov = Singleton<CoverageManager>.instance.m_properties;
+            string stations = Locale.Get("INFO_FIRE_FIRESTATIONS");
+            return new[]
+            {
+                LegendRow.Swatch(stations, Locale.Get("INFO_ACTIVE"), c.m_activeColor),
+                LegendRow.Swatch(stations, Locale.Get("INFO_INACTIVE"), c.m_inactiveColor),
+                LegendRow.Gradient(Locale.Get("INFO_FIRE_SAFETY"), "Low", "High", 0, c.m_targetColor, c.m_negativeColor),
+                LegendRow.Gradient(Locale.Get("INFO_FIRE_COVERAGE"), "Poor", "Good", 0, cov.m_badCoverage, cov.m_goodCoverage),
+            };
+        }
+
+        private static string[] CrimePanel()
+        {
+            District city = Singleton<DistrictManager>.instance.m_districts.m_buffer[0];
+            return new[]
+            {
+                Locale.Get("INFO_CRIMERATE_TITLE"),
+                $"{Locale.Get("INFO_CRIMERATE_METER")} - {city.m_finalCrimeRate}%",
+                StringUtils.SafeFormat(Locale.Get("INFO_CRIME_PRISONERS"), city.GetCriminalAmount()),
+                StringUtils.SafeFormat(Locale.Get("INFO_CRIME_JAILCAPACITY"), city.GetCriminalCapacity()),
+            };
+        }
+
+        private static LegendRow[] CrimeLegend()
+        {
+            InfoProperties.ModeProperties c = ModeColours(InfoManager.InfoMode.CrimeRate);
+            CoverageProperties cov = Singleton<CoverageManager>.instance.m_properties;
+            string buildings = Locale.Get("INFO_CRIMERATE_BUILDINGS");
+            return new[]
+            {
+                LegendRow.Swatch(buildings, Locale.Get("INFO_ACTIVE"), c.m_activeColor),
+                LegendRow.Swatch(buildings, Locale.Get("INFO_INACTIVE"), c.m_inactiveColor),
+                LegendRow.Gradient(Locale.Get("INFO_CRIMERATE_RATELEGEND"), "Low", "High", 0, c.m_targetColor, c.m_negativeColor),
+                LegendRow.Gradient(Locale.Get("INFO_CRIMERATE_COVERAGE"), "Poor", "Good", 0, cov.m_badCoverage, cov.m_goodCoverage),
+            };
+        }
+
+        private static string[] TransportPanel()
+        {
+            TransportManager tm = Singleton<TransportManager>.instance;
+            uint busRes = tm.m_passengers[0].m_residentPassengers.m_averageCount;
+            uint busTour = tm.m_passengers[0].m_touristPassengers.m_averageCount;
+            uint metroRes = tm.m_passengers[1].m_residentPassengers.m_averageCount;
+            uint metroTour = tm.m_passengers[1].m_touristPassengers.m_averageCount;
+            uint trainRes = tm.m_passengers[2].m_residentPassengers.m_averageCount;
+            uint trainTour = tm.m_passengers[2].m_touristPassengers.m_averageCount;
+            uint shipRes = tm.m_passengers[3].m_residentPassengers.m_averageCount;
+            uint shipTour = tm.m_passengers[3].m_touristPassengers.m_averageCount;
+            uint planeRes = tm.m_passengers[4].m_residentPassengers.m_averageCount + tm.m_passengers[16].m_residentPassengers.m_averageCount;
+            uint planeTour = tm.m_passengers[4].m_touristPassengers.m_averageCount + tm.m_passengers[16].m_touristPassengers.m_averageCount;
+            uint totalRes = busRes + metroRes + trainRes + shipRes + planeRes;
+            uint totalTour = busTour + metroTour + trainTour + shipTour + planeTour;
+
+            return new[]
+            {
+                Locale.Get("INFO_PUBLICTRANSPORT_TITLE") + " (weekly passengers)",
+                $"  {Locale.Get("INFO_PUBLICTRANSPORT_BUS")}: {busRes} residents, {busTour} tourists",
+                $"  {Locale.Get("INFO_PUBLICTRANSPORT_METRO")}: {metroRes} residents, {metroTour} tourists",
+                $"  {Locale.Get("INFO_PUBLICTRANSPORT_TRAIN")}: {trainRes} residents, {trainTour} tourists",
+                $"  {Locale.Get("INFO_PUBLICTRANSPORT_SHIP")}: {shipRes} residents, {shipTour} tourists",
+                $"  {Locale.Get("INFO_PUBLICTRANSPORT_PLANE")}: {planeRes} residents, {planeTour} tourists",
+                $"  {Locale.Get("INFO_PUBLICTRANSPORT_TOTAL")}: {totalRes} residents, {totalTour} tourists",
+            };
+        }
+
+        private static LegendRow[] TransportLegend()
+        {
+            TransportProperties tp = Singleton<TransportManager>.instance.m_properties;
+            string[] keys =
+            {
+                "INFO_PUBLICTRANSPORT_BUS",
+                "INFO_PUBLICTRANSPORT_METRO",
+                "INFO_PUBLICTRANSPORT_TRAIN",
+                "INFO_PUBLICTRANSPORT_SHIP",
+                "INFO_PUBLICTRANSPORT_PLANE",
+            };
+            List<LegendRow> rows = new List<LegendRow>(10);
+            for (int i = 0; i < keys.Length; i++)
+            {
+                string mode = Locale.Get(keys[i]);
+                rows.Add(LegendRow.Swatch(mode, Locale.Get("INFO_ACTIVE"), tp.m_transportColors[i]));
+                rows.Add(LegendRow.Swatch(mode, Locale.Get("INFO_INACTIVE"), tp.m_inactiveColors[i]));
+            }
+            return rows.ToArray();
+        }
+
+        private static string[] PopulationPanel()
+        {
+            District city = Singleton<DistrictManager>.instance.m_districts.m_buffer[0];
+            int pop = (int)city.m_populationData.m_finalCount;
+            int child = FloorPercent((int)city.m_childData.m_finalCount, pop);
+            int teen = FloorPercent((int)city.m_teenData.m_finalCount, pop);
+            int young = FloorPercent((int)city.m_youngData.m_finalCount, pop);
+            int adult = FloorPercent((int)city.m_adultData.m_finalCount, pop);
+            int senior = FloorPercent((int)city.m_seniorData.m_finalCount, pop);
+            int sum = child + teen + young + adult + senior;
+            if (sum != 0 && sum != 100)
+                adult = 100 - (child + teen + young + senior);
+
+            return new[]
+            {
+                Locale.Get("INFO_POPULATION_TITLE"),
+                StringUtils.SafeFormat(Locale.Get("INFO_POPULATION_POPULATION"), pop),
+                StringUtils.SafeFormat(Locale.Get("INFO_POPULATION_WORKERS"), city.GetWorkerCount()),
+                StringUtils.SafeFormat(Locale.Get("INFO_POPULATION_WORKPLACES"), city.GetWorkplaceCount()),
+                StringUtils.SafeFormat(Locale.Get("INFO_POPULATION_UNEMPLOYMENT"), city.GetUnemployment()),
+                "",
+                "Age distribution",
+                "  " + StringUtils.SafeFormat(Locale.Get("INFO_POPULATION_CHILD"), $"{child}%"),
+                "  " + StringUtils.SafeFormat(Locale.Get("INFO_POPULATION_TEEN"), $"{teen}%"),
+                "  " + StringUtils.SafeFormat(Locale.Get("INFO_POPULATION_YOUNG"), $"{young}%"),
+                "  " + StringUtils.SafeFormat(Locale.Get("INFO_POPULATION_ADULT"), $"{adult}%"),
+                "  " + StringUtils.SafeFormat(Locale.Get("INFO_POPULATION_SENIOR"), $"{senior}%"),
+                "",
+                StringUtils.SafeFormat(Locale.Get("INFO_POPULATION_BIRTHS"), city.m_birthData.m_finalCount),
+                StringUtils.SafeFormat(Locale.Get("INFO_POPULATION_DEATHS"), city.m_deathData.m_finalCount),
+            };
+        }
+
+        private static int FloorPercent(int value, int total)
+        {
+            if (total <= 0)
+                return 0;
+            return Mathf.Clamp(Mathf.FloorToInt((float)value / total * 100f), 0, 100);
+        }
+
+        private static LegendRow[] PopulationLegend()
+        {
+            InfoProperties.ModeProperties c = ModeColours(InfoManager.InfoMode.Density);
+            string group = Locale.Get("INFO_POPULATION_TITLE");
+            return new[]
+            {
+                LegendRow.Swatch(group, Locale.Get("INFO_POPULATION_FAMILIES"), c.m_activeColor),
+                LegendRow.Swatch(group, Locale.Get("INFO_POPULATION_ADULTS"), c.m_activeColorB),
+                LegendRow.Swatch(group, Locale.Get("INFO_POPULATION_SENIORS"), c.m_negativeColor),
+            };
+        }
+
+        private static string[] LandValuePanel()
+        {
+            District city = Singleton<DistrictManager>.instance.m_districts.m_buffer[0];
+            return new[]
+            {
+                Locale.Get("INFO_LANDVALUE_TITLE"),
+                StringUtils.SafeFormat(Locale.Get("INFO_LANDVALUE_AVERAGE"), city.GetLandValue(), Locale.Get("MONEY_CURRENCY")),
+            };
+        }
+
+        private static LegendRow[] LandValueLegend()
+        {
+            InfoProperties properties = Singleton<InfoManager>.instance.m_properties;
+            InfoProperties.ModeProperties c = properties.m_modeProperties[(int)InfoManager.InfoMode.LandValue];
+            return new[]
+            {
+                LegendRow.Gradient(Locale.Get("INFO_LANDVALUE_TITLE"), "Low", "High", 6, properties.m_neutralColor, c.m_activeColorB, c.m_activeColor),
+            };
+        }
+
+        private static string[] NaturalResourcesPanel()
+        {
+            NaturalResourceManager nr = Singleton<NaturalResourceManager>.instance;
+            nr.CalculateUnlockedResources(out uint ore, out uint oil, out uint forest, out uint fertility, out uint _);
+            nr.CalculateUsedResources(out uint oreUsed, out uint oilUsed, out uint forestUsed, out uint fertilityUsed);
+            forest = (uint)Mathf.CeilToInt(forest * 0.1116728f);
+            forestUsed = Math.Min(forest, forestUsed);
+            fertility = (uint)Mathf.CeilToInt(fertility * 0.00044669118f);
+            fertilityUsed = Math.Min(fertility, (uint)Mathf.CeilToInt(fertilityUsed * 0.0039999997f));
+            return new[]
+            {
+                Locale.Get("INFO_RES_TITLE"),
+                $"  {Locale.Get("INFO_RES_OIL")}: {StringUtils.SafeFormat(Locale.Get("INFO_RES_OILAMOUNT"), oil)} available, {StringUtils.SafeFormat(Locale.Get("INFO_RES_OILUSED"), oilUsed)} used",
+                $"  {Locale.Get("INFO_RES_ORE")}: {StringUtils.SafeFormat(Locale.Get("INFO_RES_OREAMOUNT"), ore)} available, {StringUtils.SafeFormat(Locale.Get("INFO_RES_OREUSED"), oreUsed)} used",
+                $"  {Locale.Get("INFO_RES_FOREST")}: {StringUtils.SafeFormat(Locale.Get("INFO_RES_FORESTAMOUNT"), forest)} available, {StringUtils.SafeFormat(Locale.Get("INFO_RES_FORESTUSED"), forestUsed)} used",
+                $"  {Locale.Get("INFO_RES_FERTILELAND")}: {StringUtils.SafeFormat(Locale.Get("INFO_RES_FERTILELANDAMOUNT"), fertility)} available, {StringUtils.SafeFormat(Locale.Get("INFO_RES_FERTILELANDUSED"), fertilityUsed)} used",
+            };
+        }
+
+        private static LegendRow[] NaturalResourcesLegend()
+        {
+            Color[] colors = Singleton<NaturalResourceManager>.instance.m_properties.m_resourceColors;
+            string group = Locale.Get("INFO_RES_TITLE");
+            return new[]
+            {
+                LegendRow.Swatch(group, Locale.Get("INFO_RES_OIL"), colors[2]),
+                LegendRow.Swatch(group, Locale.Get("INFO_RES_ORE"), colors[0]),
+                LegendRow.Swatch(group, Locale.Get("INFO_RES_FOREST"), colors[4]),
+                LegendRow.Swatch(group, Locale.Get("INFO_RES_FERTILELAND"), colors[3]),
+            };
+        }
+
+        private static LegendRow[] LeisureLegend(InfoManager.SubInfoMode subMode)
+        {
+            InfoProperties.ModeProperties c = ModeColours(InfoManager.InfoMode.Entertainment);
+            CoverageProperties cov = Singleton<CoverageManager>.instance.m_properties;
+            string buildings = subMode == InfoManager.SubInfoMode.WaterPower
+                ? Locale.Get("INFO_ENTERTAINMENT_PARKS")
+                : subMode == InfoManager.SubInfoMode.PipeWater
+                    ? Locale.Get("INFO_ENTERTAINMENT_LIBRARIES")
+                    : Locale.Get("INFO_ENTERTAINMENT_BUILDINGS");
+            return new[]
+            {
+                LegendRow.Swatch(buildings, Locale.Get("INFO_ACTIVE"), c.m_activeColor),
+                LegendRow.Swatch(buildings, Locale.Get("INFO_INACTIVE"), c.m_inactiveColor),
+                LegendRow.Gradient(Locale.Get("INFO_ENTERTAINMENT_TITLE"), "Low", "High", 0, c.m_negativeColor, c.m_targetColor),
+                LegendRow.Gradient("Coverage", "Poor", "Good", 0, cov.m_badCoverage, cov.m_goodCoverage),
+            };
+        }
+
+        private static LegendRow[] TerrainHeightLegend()
+        {
+            InfoProperties properties = Singleton<InfoManager>.instance.m_properties;
+            InfoProperties.ModeProperties c = properties.m_modeProperties[(int)InfoManager.InfoMode.TerrainHeight];
+            return new[]
+            {
+                LegendRow.Gradient("Terrain Heights", "Low", "High", 6, properties.m_neutralColor, c.m_inactiveColor),
+            };
+        }
+
+        private static string[] TourismPanel()
+        {
+            District city = Singleton<DistrictManager>.instance.m_districts.m_buffer[0];
+            int low = (int)city.m_tourist1Data.m_averageVisits;
+            int medium = (int)city.m_tourist2Data.m_averageVisits;
+            int high = (int)city.m_tourist3Data.m_averageVisits;
+            int total = low + medium + high;
+            int attractiveness = Singleton<ImmaterialResourceManager>.instance.CheckActualTourismResource();
+            return new[]
+            {
+                Locale.Get("INFO_CONNECTIONS_TOURISTS"),
+                StringUtils.SafeFormat(Locale.Get("INFO_CONNECTIONS_TOURISTSTOTAL"), total),
+                $"  {Locale.Get("INFO_CONNECTIONS_LOWWEALTH")}: {low} ({PercentOf(low, total)}%)",
+                $"  {Locale.Get("INFO_CONNECTIONS_MEDIUMWEALTH")}: {medium} ({PercentOf(medium, total)}%)",
+                $"  {Locale.Get("INFO_CONNECTIONS_HIGHWEALTH")}: {high} ({PercentOf(high, total)}%)",
+                $"{Locale.Get("INFO_TOURISM_ATTRACTIVENESS")}: {attractiveness}%",
+            };
+        }
+
+        private static LegendRow[] TourismLegend(InfoManager.SubInfoMode subMode)
+        {
+            InfoProperties properties = Singleton<InfoManager>.instance.m_properties;
+            InfoProperties.ModeProperties c = properties.m_modeProperties[(int)InfoManager.InfoMode.Tourism];
+            if (subMode == InfoManager.SubInfoMode.WaterPower)
+            {
+                return new[]
+                {
+                    LegendRow.Gradient(Locale.Get("INFO_TOURISM_ATTRACTIVENESS"), "Low", "High", 0, properties.m_neutralColor, c.m_negativeColor, c.m_activeColor),
+                };
+            }
+            return new[]
+            {
+                LegendRow.Gradient(Locale.Get("INFO_CONNECTIONS_TOURISTS"), Locale.Get("INFO_TOURISM_NONE"), Locale.Get("INFO_TOURISM_MANY"), 0, properties.m_neutralColor, c.m_activeColorB, c.m_targetColor),
             };
         }
     }
