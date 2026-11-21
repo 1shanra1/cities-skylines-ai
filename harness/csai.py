@@ -277,6 +277,39 @@ def describe_tiles(tiles: list) -> str:
     return "; ".join(f"x {tile.min_x:.0f} to {tile.max_x:.0f}, z {tile.min_z:.0f} to {tile.max_z:.0f}" for tile in tiles)
 
 
+def buy_tile(arguments: argparse.Namespace) -> str:
+    mode = "preview" if arguments.preview else "buy"
+    answer = send("buy_tile", *arguments.at, mode)
+    bounds = f"x {answer['min_x']:.0f} to {answer['max_x']:.0f}, z {answer['min_z']:.0f} to {answer['max_z']:.0f}"
+    price = format_money(answer["price_cents"])
+
+    if arguments.preview:
+        lines = [f"Preview of tile {bounds}: it would cost {price}. Nothing was bought."]
+    elif answer["bought"]:
+        lines = [f"Bought tile {bounds} for {price}. You now own {answer['owned_count']} of at most {answer['most_you_can_own']} tiles."]
+    else:
+        lines = [f"Did not buy tile {bounds}."]
+
+    lines += tile_details(answer)
+    if answer["errors"]:
+        refusal = "The game would refuse it" if arguments.preview else "The game refused it"
+        lines.append(f"{refusal}: {'; '.join(answer['errors'])}")
+    if not arguments.preview and not answer["bought"]:
+        raise GameError("\n".join(lines))
+    return "\n".join(lines)
+
+
+def tile_details(answer: dict) -> list[str]:
+    water = "yes" if answer["has_water"] else "no"
+    connections = ", ".join(answer["connections"]) or "none"
+    return [
+        f"Buildable land: {answer['buildable_percent']}%. Water: {water}.",
+        f"Connections: {connections}.",
+        f"Resources: fertile land {answer['fertile_percent']}%, forestry {answer['forestry_percent']}%, "
+        f"oil {answer['oil_percent']}%, ore {answer['ore_percent']}%.",
+    ]
+
+
 def network_types(arguments: argparse.Namespace) -> str:
     answer = send("network_types")
     locked = [row.split("\t") for row in answer["locked"]]
@@ -554,6 +587,7 @@ COMMANDS = {
     "bulldoze": bulldoze,
     "zone_types": zone_types,
     "zone": zone,
+    "buy_tile": buy_tile,
 }
 
 

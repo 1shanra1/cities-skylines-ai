@@ -83,6 +83,32 @@ namespace CitiesSkylinesAI
                 "states", CsaiMapTiles.States()));
         }
 
+        public static string BuyTile(Vector2 at, bool previewOnly)
+        {
+            return CsaiSimulationThread.Run(() =>
+            {
+                TilePurchaseOutcome outcome = CsaiMapTiles.Buy(at, previewOnly);
+                return CsaiJson.Ok(
+                    "bought", outcome.Bought,
+                    "owned", outcome.Owned,
+                    "min_x", (double)outcome.MinX,
+                    "max_x", (double)outcome.MaxX,
+                    "min_z", (double)outcome.MinZ,
+                    "max_z", (double)outcome.MaxZ,
+                    "price_cents", outcome.PriceCents,
+                    "buildable_percent", outcome.BuildablePercent,
+                    "has_water", outcome.HasWater,
+                    "connections", outcome.Connections,
+                    "fertile_percent", outcome.FertilePercent,
+                    "forestry_percent", outcome.ForestryPercent,
+                    "oil_percent", outcome.OilPercent,
+                    "ore_percent", outcome.OrePercent,
+                    "owned_count", outcome.OwnedCount,
+                    "most_you_can_own", outcome.MostYouCanOwn,
+                    "errors", outcome.Errors);
+            });
+        }
+
         public static string NetworkTypes()
         {
             return CsaiSimulationThread.Run(() => CsaiJson.Ok(

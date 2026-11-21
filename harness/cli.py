@@ -95,6 +95,10 @@ def add_action_commands(commands) -> None:
     add_point_arg(zoning, "--to", "where the rectangle ends", dest="end")
     add_point_arg(zoning, "--fill", "fill from the cell at this point")
 
+    tile = add_command(commands, "buy_tile", "buy one map tile next to the ones you own", BUY_TILE_GUIDE)
+    add_point_arg(tile, "--at", "any ground point inside the tile", required=True)
+    add_preview_arg(tile, "report price, terrain, connections and resources without buying")
+
 
 def validate_arguments(parser: argparse.ArgumentParser, arguments: argparse.Namespace) -> None:
     if arguments.command == "zone":
@@ -346,3 +350,22 @@ Examples:
   csai look --centre 0 0 --width 1920
   csai look --centre 400 -150 --width 200
   csai look --centre 400 -150 --width 300 --tilt 40 --rotation 90"""
+
+
+BUY_TILE_GUIDE = """\
+Buy one map tile next to the tiles you already own, or inspect it first with
+--preview. csai map shows all 25 tiles, their world-coordinate borders, and
+which ones you can buy now.
+
+--at X Z
+  Any ground point inside the tile you want to buy or inspect.
+
+Both --preview and a real purchase report what the game shows on the tile
+panel: price, buildable land percentage, water availability, outside
+connections (highway, train, ship, plane), and natural resources (fertile land,
+forestry, oil, ore). If the tile cannot be bought yet, the output gives the
+reason.
+
+Examples:
+  csai buy_tile --at 1920 0 --preview
+  csai buy_tile --at 1920 0"""

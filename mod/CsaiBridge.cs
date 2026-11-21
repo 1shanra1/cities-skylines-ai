@@ -20,6 +20,9 @@ namespace CitiesSkylinesAI
         {
             { "stats", arguments => CsaiCommands.Stats() },
             { "map_tiles", arguments => CsaiCommands.MapTiles() },
+            { "buy_tile", arguments => CsaiCommands.BuyTile(
+                at: arguments.Point(0),
+                previewOnly: arguments.Flag(2, "preview", "buy")) },
             { "network_types", arguments => CsaiCommands.NetworkTypes() },
             { "advance_time", arguments => CsaiCommands.AdvanceTime(arguments.Number(0)) },
             { "build_network", arguments => CsaiCommands.BuildNetwork(
