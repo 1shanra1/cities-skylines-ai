@@ -17,7 +17,8 @@ namespace CitiesSkylinesAI
                     "date", DateAt(frame),
                     "paused", CsaiClock.IsPaused,
                     "population", CsaiCity.Population,
-                    "money_cents", CsaiCity.MoneyInCents);
+                    "money_cents", CsaiCity.MoneyInCents,
+                    "cash_delta_cents", CsaiCity.CashDeltaInCents);
             });
         }
 
@@ -155,6 +156,11 @@ namespace CitiesSkylinesAI
         public static string Demand()
         {
             return CsaiSimulationThread.Run(() => CsaiJson.Ok("bars", CsaiDemand.Bars()));
+        }
+
+        public static string Economy(bool includeDetails)
+        {
+            return CsaiSimulationThread.Run(() => CsaiEconomy.Snapshot(includeDetails));
         }
 
         public static string InfoViewLegend(LookOverlay overlay)

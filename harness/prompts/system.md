@@ -25,6 +25,7 @@ You are playing Cities: Skylines (the 2015 city builder, base game only) through
 - `csai electricity`: the numbers on the game's electricity view panel. `csai look --electricity` shows the view itself.
 - `csai water`: the numbers on the game's water view panel. `csai look --water` shows the view itself.
 - `csai demand`: the game's demand bars for residential, commercial and industry/offices.
+- `csai economy`: the game's economy panel (weekly income and expenses, tax rates, service budgets and loans).
 - `csai problems`: every problem the game marks with an icon, in the game's own words. Problems that appear or clear are also listed after every other command.
 
 Pictures are saved as PNG files in your working folder, which you can open to see them. In straight-down pictures that face +z, up is +z and right is +x, and grid lines are labelled with world coordinates. The game itself draws the edge of the land you own as a dashed line of pale blocks.

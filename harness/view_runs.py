@@ -32,7 +32,7 @@ IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
 COMMAND_CATEGORIES = {
     "build_network": "road", "zone": "zone", "place_building": "building", "advance_time": "time",
     "look": "look", "map": "look", "stats": "check", "problems": "check", "electricity": "check",
-    "water": "check", "demand": "check", "find": "check", "zones": "check", "network_types": "learn",
+    "water": "check", "demand": "check", "economy": "check", "find": "check", "zones": "check", "network_types": "learn",
     "building_types": "learn", "zone_types": "learn", "--help": "learn", "-h": "learn",
 }
 BUILDING_CATEGORIES = ("road", "zone", "building")

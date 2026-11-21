@@ -53,6 +53,7 @@ namespace CitiesSkylinesAI
             { "electricity", arguments => CsaiCommands.Electricity() },
             { "water", arguments => CsaiCommands.Water() },
             { "demand", arguments => CsaiCommands.Demand() },
+            { "economy", arguments => CsaiCommands.Economy(arguments.Flag(0, "details", "overview")) },
             { "zone_blocks", arguments => CsaiCommands.ZoneBlocks(new AreaOnGround
                 {
                     CentreX = arguments.Number(0),

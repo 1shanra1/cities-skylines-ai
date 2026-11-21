@@ -8,6 +8,7 @@ from pathlib import Path
 from build_menu import BuildingType, details, front_heading, game_rotation, parse_building_types
 from cli import FACING_POSITIVE_Z, STRAIGHT_DOWN, parse_arguments
 from collisions import collision_lines
+from economy import format_economy, format_signed_whole
 from map_grid import TILE_METRES, GroundArea, append_legend, buildable_area, draw_grid, draw_tiles, tiles_from
 from network_lines import CONTINUES_OUTSIDE, Line, NetworkGraph, parse_junctions, parse_segments
 from problems import STATE_FOLDER_VARIABLE, changes, full_list, last_reported, parse_problems, remember
@@ -104,6 +105,7 @@ def stats(arguments: argparse.Namespace) -> str:
         f"In-game date: {answer['date']} ({clock_state})",
         f"Population: {answer['population']:,}",
         f"Money: {format_money(answer['money_cents'])}",
+        f"Cashflow: {format_signed_whole(answer['cash_delta_cents'])}/week",
     ])
 
 
@@ -384,6 +386,11 @@ def demand(arguments: argparse.Namespace) -> str:
     return "\n".join(f"{tooltip} (bar {fill} of 100)" for tooltip, fill in bars)
 
 
+def economy(arguments: argparse.Namespace) -> str:
+    mode = "details" if arguments.details else "overview"
+    return format_economy(send("economy", mode), details=arguments.details)
+
+
 def problem_changes() -> list[str]:
     now = parse_problems(send("problems")["problems"])
     lines = changes(last_reported(), now)
@@ -589,6 +596,7 @@ COMMANDS = {
     "electricity": electricity,
     "water": water,
     "demand": demand,
+    "economy": economy,
     "advance_time": advance_time,
     "network_types": network_types,
     "build_network": build_network,

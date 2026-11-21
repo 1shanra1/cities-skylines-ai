@@ -10,5 +10,7 @@ namespace CitiesSkylinesAI
             Singleton<DistrictManager>.instance.m_districts.m_buffer[WholeCityDistrict].m_populationData.m_finalCount;
 
         public static long MoneyInCents => Singleton<EconomyManager>.instance.LastCashAmount;
+
+        public static long CashDeltaInCents => Singleton<EconomyManager>.instance.LastCashDelta;
     }
 }

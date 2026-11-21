@@ -57,6 +57,9 @@ def add_view_commands(commands) -> None:
                 "Print the game's three zone demand bars: the text the game shows when you point at "
                 "each bar, and how full the bar is, from 0 to 100.")
 
+    econ = add_command(commands, "economy", "income, expenses, tax rates, service budgets and loans", ECONOMY_GUIDE)
+    econ.add_argument("--details", action="store_true", help="include per-level zone, transit mode, tourism and road-toll breakdowns")
+
 
 def add_action_commands(commands) -> None:
     advance = add_command(commands, "advance_time", "let game time pass, then pause again")
@@ -369,3 +372,17 @@ reason.
 Examples:
   csai buy_tile --at 1920 0 --preview
   csai buy_tile --at 1920 0"""
+
+
+ECONOMY_GUIDE = """\
+Print the game's Economy panel: current balance, weekly cashflow, weekly income
+and expenses by category, tax rates, service and transit budgets, and bank
+loans.
+
+By default this shows the Overview totals plus Taxes, Budgets and Loans. Pass
+--details to also print the deeper sub-tab breakdowns (Residential and
+Commercial by level, Citizen vs Tourist spending, Industrial specializations,
+Office by level, Public Transport profit by mode, Tourism and Road Tolls).
+
+All income and expense figures are rolling weekly rates (₡/week) shown to two
+decimal places, matching the Economy panel."""
