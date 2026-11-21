@@ -146,13 +146,23 @@ def milestone_notes(milestones: list[str], unlocked_before: dict[str, set[str]],
         return []
     unlocked_after = everything_unlocked()
     notes = []
+    features: list[str] = []
+    services: list[str] = []
     for row in milestones:
-        name, reward = row.split(FIELD_SEPARATOR)
+        name, reward, *extra = row.split(FIELD_SEPARATOR)
         closed = " The game closed its milestone pop-up and kept running." if popups_closed else ""
         notes.append(f"MILESTONE UNLOCKED: {name}. Reward: {format_money(int(reward) * 100)}.{closed}")
-    newly = [f"{kind}: {', '.join(sorted(unlocked_after[kind] - unlocked_before[kind]))}"
-             for kind in unlocked_after if kind != "tiles you can buy" and unlocked_after[kind] - unlocked_before[kind]]
-    notes.append("Now unlocked: " + ("; ".join(newly) if newly else "nothing new in the build menu, networks or zone types") + ".")
+        if len(extra) >= 2:
+            features.extend(item for item in extra[0].split("|") if item and item not in features)
+            services.extend(item for item in extra[1].split("|") if item and item not in services)
+    newly = []
+    if features:
+        newly.append(f"features: {', '.join(features)}")
+    if services:
+        newly.append(f"services: {', '.join(services)}")
+    newly += [f"{kind}: {', '.join(sorted(unlocked_after[kind] - unlocked_before[kind]))}"
+              for kind in unlocked_after if kind != "tiles you can buy" and unlocked_after[kind] - unlocked_before[kind]]
+    notes.append("Now unlocked: " + ("; ".join(newly) if newly else "nothing new") + ".")
     buyable_before, buyable_after = len(unlocked_before["tiles you can buy"]), len(unlocked_after["tiles you can buy"])
     if buyable_after != buyable_before:
         notes.append(f"Tiles you can buy: {buyable_after} (was {buyable_before}).")
