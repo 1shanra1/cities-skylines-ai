@@ -355,6 +355,52 @@ def upgrade_headline(answer: dict, preview: bool) -> str:
     return f"Did not upgrade {street} ({scope}, {change})."
 
 
+def reverse_road(arguments: argparse.Namespace) -> str:
+    if arguments.at:
+        layer = arguments.layer or "surface"
+        answer = send("reverse_road_at", *arguments.at, layer)
+    elif arguments.line is not None:
+        answer = send("reverse_road_id", arguments.line, "line")
+    else:
+        answer = send("reverse_road_id", arguments.segment, "segment")
+
+    if not answer["found"]:
+        if arguments.at:
+            layer = arguments.layer or "surface"
+            where = format_point(*arguments.at)
+            msg = f"No network segment found at {where}." if layer == "surface" else f"No network segment found at {where} on the {layer} layer."
+        else:
+            seg_id = arguments.line if arguments.line is not None else arguments.segment
+            msg = f"There is no network segment {seg_id}."
+        raise GameError(msg)
+
+    old_ids = answer["old_segments"]
+    new_ids = answer["new_segments"]
+    street = answer["street"]
+    road_type = answer["road_type"]
+    if len(old_ids) == 1:
+        scope = f"segment {old_ids[0]} → {new_ids[0]}" if answer["reversed"] and len(new_ids) == 1 else f"segment {old_ids[0]}"
+    else:
+        scope = (
+            f"{len(old_ids)} segments: {', '.join(map(str, old_ids))} → {', '.join(map(str, new_ids))}"
+            if answer["reversed"] and new_ids
+            else f"line of {len(old_ids)} segments ({', '.join(map(str, old_ids))})"
+        )
+
+    if not answer["reversed"]:
+        lines = [
+            f"Did not reverse {street} ({scope}, {road_type}).",
+            f"The game refused it: {'; '.join(answer['errors'])}",
+        ]
+        raise GameError("\n".join(lines))
+
+    return (
+        f"Reversed {street} ({scope}, {road_type}): "
+        f"traffic now flows junction {answer['new_flow_start']} → junction {answer['new_flow_end']} "
+        f"(was {answer['old_flow_start']} → {answer['old_flow_end']})."
+    )
+
+
 def network_headline(answer: dict, preview: bool) -> str:
     cost = format_money(answer["cost_cents"])
     kind = f"curved {answer['type']}" if answer.get("curved") else answer["type"]
@@ -973,6 +1019,7 @@ COMMANDS = {
     "network_types": network_types,
     "build_network": build_network,
     "upgrade_network": upgrade_network,
+    "reverse_road": reverse_road,
     "building_types": building_types,
     "place_building": place_building,
     "switch_building": switch_building,

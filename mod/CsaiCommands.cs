@@ -419,6 +419,18 @@ namespace CitiesSkylinesAI
             };
         }
 
+        public static string ReverseRoadById(int id, bool wholeLine)
+        {
+            if (id <= 0 || id > ushort.MaxValue)
+                return CsaiJson.Ok("found", false);
+            return CsaiSimulationThread.Run(() => CsaiNetworkUpgrader.ReverseById((ushort)id, wholeLine));
+        }
+
+        public static string ReverseRoadAt(Vector2 at, TargetLayer layer)
+        {
+            return CsaiSimulationThread.Run(() => CsaiNetworkUpgrader.ReverseAt(at, layer));
+        }
+
         public static string MapTiles()
         {
             return CsaiSimulationThread.Run(() => CsaiJson.Ok(

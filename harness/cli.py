@@ -100,6 +100,13 @@ def add_action_commands(commands) -> None:
     upgrade.add_argument("--rotation", type=float, metavar="DEGREES", help="camera heading for --preview --out")
     upgrade.add_argument("--pixels", type=int, default=DEFAULT_PIXELS, help="picture width and height in pixels for --preview --out")
 
+    reverse = add_command(commands, "reverse_road", "flip traffic direction on a one-way road, highway or ramp (free)", REVERSE_ROAD_GUIDE)
+    reverse_target = reverse.add_mutually_exclusive_group(required=True)
+    reverse_target.add_argument("--segment", type=int, metavar="ID", help="one one-way segment id to reverse (from csai find --segments)")
+    reverse_target.add_argument("--line", type=int, metavar="ID", help="line id or any segment id along a continuous one-way line to reverse together")
+    add_point_arg(reverse_target, "--at", "ground point on the one-way road to reverse")
+    reverse.add_argument("--layer", choices=UPGRADE_LAYERS, help="which layer to hit with --at (default: surface)")
+
     menu = add_command(commands, "building_types", "list the buildings in the build menu, unlocked and locked")
     menu.add_argument("name", nargs="?", help="show one building's full description")
 
@@ -168,7 +175,7 @@ def validate_arguments(parser: argparse.ArgumentParser, arguments: argparse.Name
             parser.error("zone takes either --from and --to, or --fill")
         if not arguments.fill and not (arguments.start and arguments.end):
             parser.error("a rectangle needs both --from and --to")
-    if arguments.command in ("bulldoze", "inspect", "upgrade_network") and arguments.layer and not arguments.at:
+    if arguments.command in ("bulldoze", "inspect", "upgrade_network", "reverse_road") and arguments.layer and not arguments.at:
         parser.error("--layer can only be used with --at")
     if arguments.command == "look" and arguments.tab and not arguments.view:
         parser.error("--tab can only be used with --view")
@@ -453,6 +460,27 @@ Examples:
   csai upgrade_network "Four-Lane Road" --line 1684 --preview --out widen.png
   csai upgrade_network "Two-Lane One-Way Road" --segment 1684
   csai upgrade_network "Two-Lane Road" --at 700 88 --layer surface --preview"""
+
+
+REVERSE_ROAD_GUIDE = """\
+Flip traffic direction on a one-way road, highway or ramp for free (₡0), like
+right-clicking with the game's Upgrade road tool.
+
+Choose the target in one of three ways:
+  --segment ID   reverse one specific segment (an id from csai find --segments)
+  --line ID      reverse every segment along a continuous one-way line (an id
+                 from csai find)
+  --at X Z       reverse the segment at that ground point (use --layer tunnels
+                 for underground one-way tunnels)
+
+Elevation, street name and stop signs are preserved. Symmetric two-way roads
+and out-of-area highways are refused. Reversing allocates new segment ids,
+which the output reports along with the new traffic direction.
+
+Examples:
+  csai reverse_road --line 6010
+  csai reverse_road --segment 32616
+  csai reverse_road --at 740 -100"""
 
 
 LOOK_GUIDE = """\

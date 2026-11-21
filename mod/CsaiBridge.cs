@@ -55,6 +55,12 @@ namespace CitiesSkylinesAI
                 previewTilt: string.IsNullOrEmpty(arguments.OptionalText(6)) ? (float?)null : arguments.Number(6),
                 previewRotation: string.IsNullOrEmpty(arguments.OptionalText(7)) ? (float?)null : arguments.Number(7),
                 previewPixels: string.IsNullOrEmpty(arguments.OptionalText(8)) ? 1536 : arguments.Integer(8)) },
+            { "reverse_road_id", arguments => CsaiCommands.ReverseRoadById(
+                id: arguments.Integer(0),
+                wholeLine: arguments.Flag(1, "line", "segment")) },
+            { "reverse_road_at", arguments => CsaiCommands.ReverseRoadAt(
+                at: arguments.Point(0),
+                layer: arguments.Choice<TargetLayer>(2)) },
             { "find_networks", arguments => CsaiCommands.FindNetworks(new AreaOnGround
                 {
                     CentreX = arguments.Number(0),

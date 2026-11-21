@@ -74,6 +74,166 @@ namespace CitiesSkylinesAI
             return BuildPlan(targetInfo, resolved.Id, wholeLine: false);
         }
 
+        public static string ReverseById(ushort seedId, bool wholeLine)
+        {
+            ResolvedTarget resolved = CsaiTargets.RawSegment(seedId);
+            if (!resolved.Found)
+                return CsaiJson.Ok("found", false);
+            return ExecuteReverse(resolved.Id, wholeLine);
+        }
+
+        public static string ReverseAt(Vector2 spot, TargetLayer layer)
+        {
+            ResolvedTarget resolved = CsaiTargets.SegmentAt(spot, layer);
+            if (!resolved.Found)
+                return CsaiJson.Ok("found", false);
+            return ExecuteReverse(resolved.Id, wholeLine: false);
+        }
+
+        private static string ExecuteReverse(ushort seedId, bool wholeLine)
+        {
+            NetManager networks = Singleton<NetManager>.instance;
+            NetSegment seed = networks.m_segments.m_buffer[seedId];
+            string streetName = networks.GetSegmentName(seedId);
+            string roadType = CsaiNetworkNames.Of(seed.Info);
+            if (string.IsNullOrEmpty(streetName))
+                streetName = roadType;
+
+            List<OrderedSegment> ordered = wholeLine
+                ? TraceLine(seedId)
+                : new List<OrderedSegment> { DefaultOrientation(seedId, seed) };
+
+            int baseCount = ordered.Count;
+            HashSet<ushort> included = new HashSet<ushort>();
+            foreach (OrderedSegment item in ordered)
+                included.Add(item.SegmentId);
+            for (int i = 0; i < baseCount; i++)
+            {
+                ushort secondary = DefaultTool.FindSecondarySegment(ordered[i].SegmentId);
+                if (secondary != 0 && included.Add(secondary))
+                {
+                    NetSegment secSeg = networks.m_segments.m_buffer[secondary];
+                    ordered.Add(DefaultOrientation(secondary, secSeg));
+                }
+            }
+
+            List<string> errors = new List<string>();
+            List<ushort> buildingOwned = new List<ushort>();
+            int[] oldIds = new int[ordered.Count];
+
+            for (int i = 0; i < ordered.Count; i++)
+            {
+                ushort segId = ordered[i].SegmentId;
+                oldIds[i] = segId;
+                NetSegment seg = networks.m_segments.m_buffer[segId];
+
+                if ((seg.m_flags & NetSegment.Flags.Collapsed) != 0)
+                {
+                    AddUnique(errors, "Cannot reverse a collapsed road segment.");
+                    continue;
+                }
+
+                if ((seg.m_flags & NetSegment.Flags.Untouchable) != 0)
+                {
+                    if ((seg.m_flags2 & NetSegment.Flags2.Invertible) != 0)
+                    {
+                        if (DefaultTool.IsOutOfCityArea(segId))
+                            AddUnique(errors, CsaiToolErrors.Messages(ToolBase.ToolErrors.OutOfArea));
+                        else if (NetSegment.FindOwnerBuilding(segId, 363f) == 0)
+                            AddUnique(errors, "Cannot reverse this segment because it belongs to a fixed structure or outside connection.");
+                        else
+                            buildingOwned.Add(segId);
+                    }
+                    else
+                    {
+                        AddUnique(errors, "Cannot reverse this segment because it belongs to a fixed structure or outside connection.");
+                    }
+                    continue;
+                }
+
+                if (!seg.Info.m_netAI.CanChangeDirection())
+                {
+                    AddUnique(errors, $"Cannot reverse '{CsaiNetworkNames.Of(seg.Info)}' because it is not a one-way or asymmetric road.");
+                    continue;
+                }
+
+                BuildControlPoints(seg.Info, segId, out NetTool.ControlPoint start, out NetTool.ControlPoint middle, out NetTool.ControlPoint end);
+                NetTool.m_zoneGridFlags = NetSegment.Flags2.ZoneBoth;
+                ToolBase.ToolErrors testErrors = NetTool.CreateNode(
+                    seg.Info, start, middle, end,
+                    new FastList<NetTool.NodePosition>(), 1000,
+                    test: true, testEnds: true, visualize: false, autoFix: true, needMoney: false,
+                    invert: false, switchDir: true, NoRelocatedBuilding,
+                    out ushort _, out ushort _, out ushort _, out int _, out int _);
+                if (testErrors != ToolBase.ToolErrors.None)
+                    AddUnique(errors, CsaiToolErrors.Messages(testErrors));
+            }
+
+            ushort oldFlowStart = baseCount > 0 ? ordered[0].FromNode : (ushort)0;
+            ushort oldFlowEnd = baseCount > 0 ? ordered[baseCount - 1].ToNode : (ushort)0;
+
+            if (errors.Count > 0)
+            {
+                return CsaiJson.Ok(
+                    "found", true,
+                    "reversed", false,
+                    "street", streetName,
+                    "road_type", roadType,
+                    "old_segments", oldIds,
+                    "new_segments", new int[0],
+                    "old_flow_start", (int)oldFlowStart,
+                    "old_flow_end", (int)oldFlowEnd,
+                    "new_flow_start", (int)oldFlowStart,
+                    "new_flow_end", (int)oldFlowEnd,
+                    "errors", errors.ToArray());
+            }
+
+            List<int> newIds = new List<int>(ordered.Count);
+            HashSet<ushort> buildingOwnedSet = new HashSet<ushort>(buildingOwned);
+            for (int i = 0; i < ordered.Count; i++)
+            {
+                ushort segId = ordered[i].SegmentId;
+                if (buildingOwnedSet.Contains(segId))
+                {
+                    ushort owner = NetSegment.FindOwnerBuilding(segId, 363f);
+                    if (owner != 0)
+                    {
+                        BuildingManager buildings = Singleton<BuildingManager>.instance;
+                        buildings.m_buildings.m_buffer[owner].Info.m_buildingAI.InvertRoadDirection(owner, ref buildings.m_buildings.m_buffer[owner], segId);
+                    }
+                    newIds.Add(segId);
+                    continue;
+                }
+
+                NetSegment seg = networks.m_segments.m_buffer[segId];
+                BuildControlPoints(seg.Info, segId, out NetTool.ControlPoint start, out NetTool.ControlPoint middle, out NetTool.ControlPoint end);
+                NetTool.m_zoneGridFlags = NetSegment.Flags2.ZoneBoth;
+                ToolBase.ToolErrors err = NetTool.CreateNode(
+                    seg.Info, start, middle, end,
+                    new FastList<NetTool.NodePosition>(), 1000,
+                    test: false, testEnds: true, visualize: false, autoFix: true, needMoney: false,
+                    invert: false, switchDir: true, NoRelocatedBuilding,
+                    out ushort _, out ushort _, out ushort newSeg, out int _, out int _);
+                if (err != ToolBase.ToolErrors.None)
+                    AddUnique(errors, CsaiToolErrors.Messages(err));
+                if (newSeg != 0)
+                    newIds.Add(newSeg);
+            }
+
+            return CsaiJson.Ok(
+                "found", true,
+                "reversed", errors.Count == 0,
+                "street", streetName,
+                "road_type", roadType,
+                "old_segments", oldIds,
+                "new_segments", newIds.ToArray(),
+                "old_flow_start", (int)oldFlowStart,
+                "old_flow_end", (int)oldFlowEnd,
+                "new_flow_start", (int)oldFlowEnd,
+                "new_flow_end", (int)oldFlowStart,
+                "errors", errors.ToArray());
+        }
+
         public static UpgradeOutcome Preview(UpgradePlan plan)
         {
             List<string> errors = new List<string>();
