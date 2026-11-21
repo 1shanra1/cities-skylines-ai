@@ -608,6 +608,13 @@ namespace CitiesSkylinesAI
             });
         }
 
+        public static string ListBuildings(bool zoned, bool hasArea, AreaOnGround area, string serviceFilter, string typeFilter)
+        {
+            if (hasArea && area.Width <= 0)
+                return CsaiJson.Error("width must be greater than 0");
+            return CsaiSimulationThread.Run(() => CsaiBuildings.List(zoned, hasArea, area, serviceFilter, typeFilter));
+        }
+
         public static string PlaceBuilding(string type, Vector2 at, float? rotation, bool previewOnly)
         {
             return CsaiSimulationThread.Run(() =>

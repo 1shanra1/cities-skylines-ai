@@ -632,6 +632,62 @@ def format_line_level(item: Line, junctions: dict) -> str:
     return f"{level} ({format_elevation(low)} to {format_elevation(high)})"
 
 
+def buildings(arguments: argparse.Namespace) -> str:
+    if arguments.offset < 0:
+        raise GameError("offset must be 0 or greater")
+    mode = "zoned" if arguments.zoned else "service"
+    if arguments.centre:
+        area = GroundArea(*arguments.centre, arguments.width)
+        area_fields = ["area", area.centre_x, area.centre_z, area.width]
+        scope = f"in x {area.min_x:.0f} to {area.max_x:.0f} and z {area.min_z:.0f} to {area.max_z:.0f}"
+    else:
+        area_fields = ["all", "", "", ""]
+        scope = "in the city"
+    answer = send(
+        "list_buildings",
+        mode,
+        *area_fields,
+        arguments.service or "",
+        arguments.building_type or "",
+    )
+    rows = [row.split(FIELD_SEPARATOR) for row in answer["rows"]]
+    total = answer["total"]
+    start = arguments.offset
+    shown = rows[start:start + MOST_ITEMS_LISTED]
+    noun = "zoned building" if arguments.zoned else "service building"
+    plural = noun if total == 1 else f"{noun}s"
+    header = f"Found {total} {plural} {scope}."
+    if total > MOST_ITEMS_LISTED:
+        counts: dict[str, int] = {}
+        for row in rows:
+            category = row[3] or "Other"
+            counts[category] = counts.get(category, 0) + 1
+        summary = ", ".join(f"{name}: {count}" for name, count in sorted(counts.items()))
+        header = f"Found {total} {plural} {scope} ({summary})."
+    lines = [header]
+    if shown:
+        if arguments.zoned:
+            table_rows = [
+                [bid, name, category, extra, f"({x}, {z})", street or "-", state]
+                for bid, name, _, category, x, z, street, state, extra in shown
+            ]
+            lines += ["", *table(["id", "name", "zone", "level", "position", "street", "state"], table_rows)]
+        else:
+            table_rows = [
+                [bid, kind_name if name == kind_name else f"{name} ({kind_name})", category or "-", f"({x}, {z})", street or "-", state, extra or "-"]
+                for bid, name, kind_name, category, x, z, street, state, extra in shown
+            ]
+            lines += ["", *table(["id", "building", "service", "position", "street", "state", "status"], table_rows)]
+    if total > MOST_ITEMS_LISTED or start > 0:
+        if shown:
+            end = start + len(shown)
+            next_hint = f", or continue with --offset {end}" if end < total else ""
+            lines += ["", f"Showing {start + 1}–{end} of {total}. Narrow with --service, --type or --centre/--width{next_hint}."]
+        elif total > 0:
+            lines += ["", f"Offset {start} is past the {total} matching {plural}."]
+    return "\n".join(lines)
+
+
 def problems(arguments: argparse.Namespace) -> str:
     found = parse_problems(send("problems")["problems"])
     remember(found)
@@ -1093,6 +1149,7 @@ COMMANDS = {
     "map": map_overview,
     "look": look,
     "find": find,
+    "buildings": buildings,
     "zones": zones,
     "problems": problems,
     "info": info,

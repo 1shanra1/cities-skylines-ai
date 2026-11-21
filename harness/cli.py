@@ -42,6 +42,13 @@ def add_view_commands(commands) -> None:
     add_area_args(lookup)
     lookup.add_argument("--segments", action="store_true", help="list every segment instead of joined lines")
 
+    placed = add_command(commands, "buildings", "list placed service buildings or zoned buildings across the city or in an area", BUILDINGS_GUIDE)
+    placed.add_argument("--zoned", action="store_true", help="list zoned residential, commercial, industrial and office buildings instead of service buildings")
+    placed.add_argument("--service", metavar="NAME", help="filter by service or zone name (case-insensitive substring, e.g. 'water', 'electricity', 'residential')")
+    placed.add_argument("--type", dest="building_type", metavar="NAME", help="filter by building type, name or state (case-insensitive substring, e.g. 'wind', 'landfill', 'abandoned')")
+    add_area_args(placed, centre_default=None, centre_help="only list buildings in this square area")
+    placed.add_argument("--offset", type=int, default=0, metavar="N", help="skip the first N matching buildings to page through large lists")
+
     blocks = add_command(commands, "zones", "list the zone blocks and their cells in an area", ZONES_GUIDE)
     add_area_args(blocks)
 
@@ -276,6 +283,41 @@ junctions
 
 Anything touching the area is listed, owned or not. At most 30 entries are
 shown, nearest the centre first; the output says how many more there are."""
+
+
+BUILDINGS_GUIDE = """\
+List placed service buildings across the city (or inside a square area), or
+pass --zoned to list growable residential, commercial, industrial and office
+buildings.
+
+Each row gives the building's id (ready to pass to csai inspect --building,
+csai switch_building, csai empty_building, csai relocate_building or
+csai bulldoze --building), its name/type, service or zone, position, street
+and current state.
+
+Filters (all optional and case-insensitive substrings):
+  --zoned            list zoned growable buildings instead of service buildings
+  --service NAME     match service or zone (e.g. electricity, water, garbage,
+                     health, education, residential, commercial, industrial)
+  --type NAME        match building type, name or state (e.g. wind, landfill,
+                     school, off, abandoned)
+  --centre X Z       only list buildings in the square area around (X, Z)
+  --width METRES     width of the area when --centre is given (default 1920 m)
+  --offset N         skip the first N matching buildings to view the next page
+
+At most 30 buildings are shown at once (matching csai find and csai zones).
+When more match, the output prints a count breakdown by service or zone so you
+can narrow with --service, --type or --centre/--width, or continue with
+--offset. With --zoned, pass --centre/--width for a specific neighborhood (or
+filter city-wide with --type abandoned).
+
+Examples:
+  csai buildings
+  csai buildings --service water
+  csai buildings --type landfill
+  csai buildings --centre 700 120 --width 300
+  csai buildings --zoned --centre 700 120 --width 200
+  csai buildings --zoned --type abandoned"""
 
 
 ZONES_GUIDE = """\

@@ -21,6 +21,7 @@ You are playing Cities: Skylines (the 2015 city builder, base game only) through
 - `csai map`: a picture of the whole buildable area with your tiles marked.
 - `csai look`: a picture of any part of the map, at any zoom, from straight above or at an angle.
 - `csai find`: a list of the roads, pipes, power lines and junctions in an area, with ids, exact positions, elevations and directions. It takes the same area as `csai look`.
+- `csai buildings`: lists placed service buildings across the city (or zoned buildings with `--zoned` — pair `--zoned` with `--centre`/`--width` for a neighborhood, or `--type abandoned` city-wide), filterable by `--service`, `--type`, area, and `--offset`.
 - `csai zones`: a list of the zone blocks in an area, cell by cell. It takes the same area as `csai look`.
 - `csai info`: lists the game's info views (and whether each is unlocked) or prints one info view's panel numbers (e.g. `csai info electricity`, `csai info water`). `csai look --view NAME` shows any unlocked info view as a picture with its legend.
 - `csai demand`: the game's demand bars for residential, commercial and industry/offices.

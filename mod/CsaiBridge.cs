@@ -102,6 +102,17 @@ namespace CitiesSkylinesAI
                 fill: arguments.Flag(5, "fill", "rectangle")) },
             { "problems", arguments => CsaiCommands.Problems() },
             { "building_types", arguments => CsaiCommands.BuildingTypes() },
+            { "list_buildings", arguments => CsaiCommands.ListBuildings(
+                zoned: arguments.Flag(0, "zoned", "service"),
+                hasArea: arguments.Flag(1, "area", "all"),
+                area: new AreaOnGround
+                {
+                    CentreX = string.IsNullOrEmpty(arguments.OptionalText(2)) ? 0f : arguments.Number(2),
+                    CentreZ = string.IsNullOrEmpty(arguments.OptionalText(3)) ? 0f : arguments.Number(3),
+                    Width = string.IsNullOrEmpty(arguments.OptionalText(4)) ? 0f : arguments.Number(4),
+                },
+                serviceFilter: arguments.OptionalText(5),
+                typeFilter: arguments.OptionalText(6)) },
             { "place_building", arguments => CsaiCommands.PlaceBuilding(
                 type: arguments.Text(0),
                 at: arguments.Point(1),
