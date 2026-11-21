@@ -707,6 +707,30 @@ def switch_building(arguments: argparse.Namespace) -> str:
     return "\n".join(lines)
 
 
+def empty_building(arguments: argparse.Namespace) -> str:
+    if arguments.at:
+        answer = send("empty_building_at", *arguments.at, arguments.action)
+    else:
+        answer = send("empty_building_id", arguments.building, arguments.action)
+    if not answer["found"]:
+        if arguments.building is not None:
+            raise GameError(f"There is no building {arguments.building}.")
+        raise GameError(f"No building found at {format_point(*arguments.at)}.")
+    target = f"{answer['name']} (building {answer['id']}) at {format_point(answer['x'], answer['z'])}"
+    if answer["was_emptying"] == answer["emptying"]:
+        state = "already emptying" if answer["emptying"] else "not currently emptying"
+        lines = [f"{target} is {state}."]
+    elif answer["emptying"]:
+        lines = [f"Started emptying {target}."]
+    else:
+        lines = [f"Stopped emptying {target}."]
+    if answer["status"]:
+        lines.append(f"Status: {answer['status']}")
+    if answer["emptying"] and not answer["enabled"]:
+        lines.append("Note: this building is currently turned off, so emptying trucks will not run until you turn it back on.")
+    return "\n".join(lines)
+
+
 def table(headings: list[str], rows: list[list[str]]) -> list[str]:
     widths = [max(len(cell) for cell in column) for column in zip(headings, *rows)]
     return ["  " + "  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in [headings, *rows]]
@@ -729,6 +753,7 @@ COMMANDS = {
     "building_types": building_types,
     "place_building": place_building,
     "switch_building": switch_building,
+    "empty_building": empty_building,
     "bulldoze": bulldoze,
     "zone_types": zone_types,
     "zone": zone,

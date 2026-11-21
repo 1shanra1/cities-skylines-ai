@@ -93,6 +93,12 @@ def add_action_commands(commands) -> None:
     switch_target.add_argument("--building", type=int, metavar="ID", help="service building id to switch")
     add_point_arg(switch_target, "--at", "ground point on the service building to switch")
 
+    empty = add_command(commands, "empty_building", "start or stop emptying a landfill or cemetery", EMPTY_BUILDING_GUIDE)
+    empty.add_argument("action", choices=("start", "stop"), help="whether to start or stop emptying")
+    empty_target = empty.add_mutually_exclusive_group(required=True)
+    empty_target.add_argument("--building", type=int, metavar="ID", help="landfill or cemetery building id")
+    add_point_arg(empty_target, "--at", "ground point on the landfill or cemetery")
+
     demolish = add_command(commands, "bulldoze", "remove one road, pipe, power line, track or building", BULLDOZE_GUIDE)
     target = demolish.add_mutually_exclusive_group(required=True)
     add_point_arg(target, "--at", "ground point to bulldoze at")
@@ -504,3 +510,19 @@ Choose the building by id or ground point:
 Examples:
   csai switch_building off --building 41189
   csai switch_building on --at 680 680"""
+
+
+EMPTY_BUILDING_GUIDE = """\
+Start or stop emptying a Landfill Site or Cemetery, the same as the Empty
+button in its info window. Emptying sends its stored garbage or deceased to
+another active, non-full facility (such as another landfill, incineration
+plant, cemetery or crematorium), and is required before bulldozing or
+relocating a non-empty landfill or cemetery.
+
+Choose the building by id or ground point:
+  --building ID  a specific landfill or cemetery id
+  --at X Z       the landfill or cemetery at that ground point
+
+Examples:
+  csai empty_building start --building 512
+  csai empty_building stop --building 512"""

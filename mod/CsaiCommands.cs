@@ -327,6 +327,18 @@ namespace CitiesSkylinesAI
             return CsaiSimulationThread.Run(() => CsaiBuildingActions.SwitchAt(at, turnOn));
         }
 
+        public static string EmptyBuildingById(int id, bool start)
+        {
+            if (id <= 0 || id > ushort.MaxValue)
+                return CsaiJson.Ok("found", false);
+            return CsaiSimulationThread.Run(() => CsaiBuildingActions.EmptyById((ushort)id, start));
+        }
+
+        public static string EmptyBuildingAt(Vector2 at, bool start)
+        {
+            return CsaiSimulationThread.Run(() => CsaiBuildingActions.EmptyAt(at, start));
+        }
+
         private static string FormatBulldoze(BulldozeOutcome outcome, bool previewOnly)
         {
             return CsaiJson.Ok(
