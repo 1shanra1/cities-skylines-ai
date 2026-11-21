@@ -43,6 +43,8 @@ namespace CitiesSkylinesAI
                 return flag ? "true" : "false";
             if (value is string[] items)
                 return "[" + string.Join(",", Array.ConvertAll(items, Quote)) + "]";
+            if (value is int[] integers)
+                return "[" + string.Join(",", Array.ConvertAll(integers, n => n.ToString(CultureInfo.InvariantCulture))) + "]";
             if (value is double number)
                 return number.ToString("R", CultureInfo.InvariantCulture);
             return Convert.ToString(value, CultureInfo.InvariantCulture);

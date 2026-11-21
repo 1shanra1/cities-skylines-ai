@@ -1,10 +1,20 @@
 FIELD_SEPARATOR = "\t"
+AGE_LABELS = (
+    ("child", "children"),
+    ("teen", "teens"),
+    ("young adult", "young adults"),
+    ("adult", "adults"),
+    ("senior", "seniors"),
+)
+EDUCATION_LABELS = ("Uneducated", "Educated", "Well educated", "Highly educated")
 
 
 def format_inspect(answer: dict) -> str:
     kind = answer.get("kind")
     if kind == "service_building":
         return format_service_building(answer)
+    if kind == "zoned_building":
+        return format_zoned_building(answer)
     raise ValueError(f"unsupported inspect kind '{kind}'")
 
 
@@ -69,3 +79,75 @@ def format_problem_lines(rows: list[str]) -> list[str]:
         severity, text = row.split(FIELD_SEPARATOR, 1)
         formatted.append(f"  {' '.join(text.split())} ({severity})")
     return ["Problems:", *formatted]
+
+
+def format_zoned_building(answer: dict) -> str:
+    lines = [f"{answer['name']} (building {answer['id']})"]
+    zone_type = answer["zone_type"]
+    if answer["specialization"]:
+        lines.append(f"Type: {zone_type} ({answer['specialization']})")
+    else:
+        lines.append(f"Type: {zone_type}")
+    position = f"({answer['x']:.1f}, {answer['z']:.1f})"
+    if answer["street"]:
+        lines.append(f"Position: {position} on {answer['street']}")
+    else:
+        lines.append(f"Position: {position}")
+    if answer["status"]:
+        lines.append(f"Status: {answer['status']}")
+
+    inactive = answer["abandoned"] or answer["collapsed"]
+    lines.append(format_level(answer, inactive))
+    if not inactive and answer["level_up_hint"]:
+        lines.append(f"Level-up: {' '.join(answer['level_up_hint'].split())}")
+    if answer["happiness"]:
+        lines.append(f"Happiness: {answer['happiness']}")
+    if answer["historical"]:
+        lines.append("Historical: yes")
+
+    if not inactive:
+        if answer["is_residential"]:
+            lines += ["", *format_residents(answer)]
+        else:
+            lines += ["", *format_workers(answer)]
+
+    lines += ["", *format_problem_lines(answer["problems"])]
+    return "\n".join(lines)
+
+
+def format_level(answer: dict, inactive: bool) -> str:
+    level = answer["level"]
+    max_level = answer["max_level"]
+    base = f"Level: {level} / {max_level}"
+    if inactive or not answer["completed"] or level >= max_level:
+        return base
+    if answer["upgrading"]:
+        return f"{base} (upgrading)"
+    return f"{base} ({answer['level_progress_pct']}% to next level)"
+
+
+def format_residents(answer: dict) -> list[str]:
+    ages = ", ".join(
+        f"{count} {singular if count == 1 else plural}"
+        for count, (singular, plural) in zip(answer["age_counts"], AGE_LABELS)
+    )
+    education = ", ".join(f"{count} {label.lower()}" for count, label in zip(answer["education_counts"], EDUCATION_LABELS))
+    return [
+        f"Residents: {answer['residents']}",
+        f"  Age: {ages}",
+        f"  Education: {education}",
+    ]
+
+
+def format_workers(answer: dict) -> list[str]:
+    places = answer["workplace_counts"]
+    workers = answer["worker_counts"]
+    total_places = sum(places)
+    total_workers = sum(workers)
+    vacant = max(0, total_places - total_workers)
+    lines = [f"Workers: {total_workers} / {total_places} ({vacant} vacant)"]
+    for label, filled, capacity in zip(EDUCATION_LABELS, workers, places):
+        lines.append(f"  {label}: {filled} / {capacity}")
+    if answer["overeducated_workers"] > 0:
+        lines.append(f"  Overeducated workers: {answer['overeducated_workers']}")
+    return lines
