@@ -24,6 +24,22 @@ EVOLUTION_ROTATION = 35.0
 EVOLUTION_MIN_DAYS = 14.0
 EVOLUTION_JPG_QUALITY = 90
 
+TRAFFIC_TILT = 89.0
+TRAFFIC_ROTATION = 0.0
+
+PLATE_WIDTH_PX = 1600
+PLATE_HEIGHT_PX = 900
+PLATE_JPG_QUALITY = 94
+REPORT_CARD_PLATES: list[tuple[str, str, str]] = [
+    ("overhead.jpg", "plain", "Overhead View"),
+    ("traffic.jpg", "traffic", "Traffic Heatmap"),
+    ("pollution.jpg", "pollution", "Pollution"),
+    ("noise.jpg", "noise_pollution", "Noise Pollution"),
+    ("land_value.jpg", "land_value", "Land Value"),
+    ("transport.jpg", "transport", "Public Transport"),
+    ("districts.jpg", "districts", "Districts"),
+]
+
 WALKTHROUGH_WIDTH_PX = 1920
 WALKTHROUGH_HEIGHT_PX = 1080
 WALKTHROUGH_FPS = 30
@@ -81,16 +97,13 @@ def format_signed_cashflow(cents: int) -> str:
     return "₡0/wk"
 
 
-def stamp_evolution_hud(
+def stamp_hud_pill(
     image_path: Path,
+    label: str,
     *,
-    date_str: str,
-    population: int,
-    cashflow_cents: int,
     milestone: str | None = None,
+    quality: int = EVOLUTION_JPG_QUALITY,
 ) -> None:
-    short_date = date_str.split(" ")[0] if date_str else ""
-    label = f"{short_date}   ·   Pop {population:,}   ·   {format_signed_cashflow(cashflow_cents)}"
     with Image.open(image_path) as im:
         rgba = im.convert("RGBA")
         overlay = Image.new("RGBA", rgba.size, (0, 0, 0, 0))
@@ -107,7 +120,7 @@ def stamp_evolution_hud(
         x0 = margin
         y0 = margin
 
-        draw.rounded_rectangle([x0, y0, x0 + box_w, y0 + box_h], radius=12, fill=(14, 18, 24, 195))
+        draw.rounded_rectangle([x0, y0, x0 + box_w, y0 + box_h], radius=12, fill=(14, 18, 24, 200))
         draw.text((x0 + pad_x - bbox[0], y0 + pad_y - bbox[1]), label, font=font, fill=(242, 244, 248, 255))
 
         if milestone:
@@ -120,7 +133,34 @@ def stamp_evolution_hud(
             draw.text((mx0 + pad_x - mb[0], my0 + pad_y - mb[1]), m_text, font=badge_font, fill=(20, 16, 8, 255))
 
         combined = Image.alpha_composite(rgba, overlay).convert("RGB")
-        combined.save(image_path, quality=EVOLUTION_JPG_QUALITY)
+        combined.save(image_path, quality=quality)
+
+
+def stamp_evolution_hud(
+    image_path: Path,
+    *,
+    date_str: str,
+    population: int,
+    cashflow_cents: int,
+    milestone: str | None = None,
+) -> None:
+    short_date = date_str.split(" ")[0] if date_str else ""
+    label = f"{short_date}   ·   Pop {population:,}   ·   {format_signed_cashflow(cashflow_cents)}"
+    stamp_hud_pill(image_path, label, milestone=milestone, quality=EVOLUTION_JPG_QUALITY)
+
+
+def stamp_traffic_hud(
+    image_path: Path,
+    *,
+    date_str: str,
+    population: int,
+    traffic_flow_pct: int | None,
+    milestone: str | None = None,
+) -> None:
+    short_date = date_str.split(" ")[0] if date_str else ""
+    flow_part = f"Traffic {traffic_flow_pct}%" if traffic_flow_pct is not None else "Traffic Heatmap"
+    label = f"{flow_part}   ·   {short_date}   ·   Pop {population:,}"
+    stamp_hud_pill(image_path, label, milestone=milestone, quality=EVOLUTION_JPG_QUALITY)
 
 
 def evolution_camera_view(
@@ -158,11 +198,12 @@ def parse_game_date(date_str: str) -> datetime | None:
 
 
 class EvolutionRecorder:
-    """Captures clean 16:9 3D isometric city-evolution snapshots outside the agent's workspace."""
+    """Captures clean 16:9 3D isometric + top-down traffic evolution snapshots outside the agent's workspace."""
 
     def __init__(self, run_logs: Path, host: str = DEFAULT_MOD_HOST, port: int = DEFAULT_MOD_PORT) -> None:
-        self.run_logs = run_logs
-        self.frames_dir = run_logs / "evolution"
+        self.run_logs = run_logs.resolve()
+        self.frames_dir = self.run_logs / "evolution"
+        self.traffic_frames_dir = self.run_logs / "evolution-traffic"
         self.manifest_path = self.frames_dir / "manifest.json"
         self.host = host
         self.port = port
@@ -179,9 +220,17 @@ class EvolutionRecorder:
 
     def _save_manifest(self) -> None:
         self.frames_dir.mkdir(parents=True, exist_ok=True)
-        self.manifest_path.write_text(json.dumps(self._manifest, indent=2))
+        tmp = self.manifest_path.with_suffix(".tmp.json")
+        tmp.write_text(json.dumps(self._manifest, indent=2))
+        tmp.replace(self.manifest_path)
 
-    def capture(self, *, force: bool = False, milestone: str | None = None) -> Path | None:
+    def capture(
+        self,
+        *,
+        force: bool = False,
+        milestone: str | None = None,
+        traffic_flow_pct: int | None = None,
+    ) -> Path | None:
         with self._lock:
             try:
                 stats = send_mod("stats", host=self.host, port=self.port, timeout=15)
@@ -200,9 +249,19 @@ class EvolutionRecorder:
                     if elapsed_days < EVOLUTION_MIN_DAYS:
                         return None
 
+            if traffic_flow_pct is None:
+                try:
+                    snap = send_mod("telemetry", "cinema_probe", host=self.host, port=self.port, timeout=15)
+                    if snap.get("traffic_flow_pct") is not None:
+                        traffic_flow_pct = int(snap["traffic_flow_pct"])
+                except CinemaError:
+                    traffic_flow_pct = None
+
             self.frames_dir.mkdir(parents=True, exist_ok=True)
+            self.traffic_frames_dir.mkdir(parents=True, exist_ok=True)
             index = len(self._manifest["frames"])
             frame_path = self.frames_dir / f"frame_{index:04d}.jpg"
+            traffic_frame_path = self.traffic_frames_dir / f"frame_{index:04d}.jpg"
             cx, cz, width, rot, tilt, camera_box = evolution_camera_view(bounds, self._manifest.get("camera_box"))
             try:
                 send_mod(
@@ -218,15 +277,38 @@ class EvolutionRecorder:
             if not frame_path.is_file():
                 return None
 
+            pop = int(stats.get("population") or 0)
             try:
                 stamp_evolution_hud(
                     frame_path,
                     date_str=now_date_str,
-                    population=int(stats.get("population") or 0),
+                    population=pop,
                     cashflow_cents=int(stats.get("cash_delta_cents") or 0),
                     milestone=milestone,
                 )
             except OSError:
+                pass
+
+            # Capture paired straight-down traffic heatmap frame with identical footprint
+            traffic_saved = False
+            try:
+                send_mod(
+                    "cinema_shot",
+                    f"{cx:.1f}", f"{cz:.1f}", f"{width:.1f}", f"{TRAFFIC_ROTATION:.1f}", f"{TRAFFIC_TILT:.1f}",
+                    EVOLUTION_WIDTH_PX, EVOLUTION_HEIGHT_PX,
+                    str(traffic_frame_path), EVOLUTION_JPG_QUALITY, "traffic",
+                    host=self.host, port=self.port, timeout=35,
+                )
+                if traffic_frame_path.is_file():
+                    stamp_traffic_hud(
+                        traffic_frame_path,
+                        date_str=now_date_str,
+                        population=pop,
+                        traffic_flow_pct=traffic_flow_pct,
+                        milestone=milestone,
+                    )
+                    traffic_saved = True
+            except (CinemaError, OSError):
                 pass
 
             self._manifest["last_date"] = now_date_str
@@ -234,18 +316,20 @@ class EvolutionRecorder:
             self._manifest["camera_box"] = camera_box
             self._manifest["frames"].append({
                 "file": frame_path.name,
+                "traffic_file": traffic_frame_path.name if traffic_saved else None,
                 "date": now_date_str,
-                "population": int(stats.get("population") or 0),
+                "population": pop,
+                "traffic_flow_pct": traffic_flow_pct,
                 "money": format_money(int(stats.get("money_cents") or 0)),
                 "milestone": milestone,
             })
             self._save_manifest()
             return frame_path
 
-    def on_advance_time_reply(self, answer: dict) -> None:
+    def on_advance_time_reply(self, answer: dict, *, traffic_flow_pct: int | None = None) -> None:
         milestones = answer.get("milestones") or []
         milestone_name = milestones[-1].split(FIELD_SEPARATOR)[0] if milestones else None
-        self.capture(force=bool(milestone_name), milestone=milestone_name)
+        self.capture(force=bool(milestone_name), milestone=milestone_name, traffic_flow_pct=traffic_flow_pct)
 
 
 def ensure_ffmpeg() -> str:
@@ -255,13 +339,13 @@ def ensure_ffmpeg() -> str:
     return ffmpeg
 
 
-def build_evolution_video(
-    run_logs: Path,
+def _build_timelapse_video(
+    frames_dir: Path,
+    out_mp4: Path,
     *,
     target_seconds: float = 10.0,
     hold_final_seconds: float = 1.5,
 ) -> Path | None:
-    frames_dir = run_logs / "evolution"
     if not frames_dir.is_dir():
         return None
     frames = sorted(frames_dir.glob("frame_*.jpg"))
@@ -270,8 +354,7 @@ def build_evolution_video(
 
     ffmpeg = ensure_ffmpeg()
     input_fps = max(1.2, min(20.0, len(frames) / max(3.0, target_seconds)))
-    out_mp4 = run_logs / "evolution.mp4"
-    tmp_mp4 = run_logs / ".evolution.tmp.mp4"
+    tmp_mp4 = out_mp4.parent / f".{out_mp4.name}.tmp.mp4"
     vf = (
         f"fps=30,"
         f"tpad=stop_mode=clone:stop_duration={hold_final_seconds:.1f},"
@@ -280,18 +363,146 @@ def build_evolution_video(
     cmd = [
         ffmpeg, "-y",
         "-framerate", f"{input_fps:.3f}",
-        "-i", str(frames_dir / "frame_%04d.jpg"),
+        "-pattern_type", "glob",
+        "-i", str(frames_dir / "frame_*.jpg"),
         "-vf", vf,
-        "-c:v", "libx264", "-preset", "medium", "-crf", "24",
+        "-c:v", "libx264", "-preset", "medium", "-crf", "22",
         "-movflags", "+faststart",
         str(tmp_mp4),
     ]
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
         tmp_mp4.unlink(missing_ok=True)
-        raise CinemaError(f"ffmpeg failed encoding evolution.mp4: {result.stderr[-400:]}")
+        raise CinemaError(f"ffmpeg failed encoding {out_mp4.name}: {result.stderr[-400:]}")
     tmp_mp4.replace(out_mp4)
     return out_mp4
+
+
+def build_evolution_video(
+    run_logs: Path,
+    *,
+    target_seconds: float = 10.0,
+    hold_final_seconds: float = 1.5,
+) -> Path | None:
+    return _build_timelapse_video(
+        run_logs / "evolution",
+        run_logs / "evolution.mp4",
+        target_seconds=target_seconds,
+        hold_final_seconds=hold_final_seconds,
+    )
+
+
+def build_traffic_evolution_video(
+    run_logs: Path,
+    *,
+    target_seconds: float = 10.0,
+    hold_final_seconds: float = 1.5,
+) -> Path | None:
+    return _build_timelapse_video(
+        run_logs / "evolution-traffic",
+        run_logs / "traffic-evolution.mp4",
+        target_seconds=target_seconds,
+        hold_final_seconds=hold_final_seconds,
+    )
+
+
+def report_card_camera_view(bounds: dict) -> tuple[float, float, float]:
+    """Frame tightly on actual built city footprint for high-detail top-down report-card plates."""
+    if int(bounds.get("built_count") or 0) > 0:
+        pad = 220.0
+        min_x = float(bounds["built_min_x"]) - pad
+        max_x = float(bounds["built_max_x"]) + pad
+        min_z = float(bounds["built_min_z"]) - pad
+        max_z = float(bounds["built_max_z"]) + pad
+        cx = (min_x + max_x) * 0.5
+        cz = (min_z + max_z) * 0.5
+        span_x = max_x - min_x
+        span_z = max_z - min_z
+        # Unity camera.fieldOfView is vertical FOV, so view.Width controls vertical world span;
+        # horizontal span is view.Width * aspect.
+        aspect = PLATE_WIDTH_PX / PLATE_HEIGHT_PX
+        width = max(span_z, span_x / aspect, 680.0)
+        return cx, cz, width
+    cx = (float(bounds["owned_min_x"]) + float(bounds["owned_max_x"])) * 0.5
+    cz = (float(bounds["owned_min_z"]) + float(bounds["owned_max_z"])) * 0.5
+    return cx, cz, 1920.0
+
+
+def _plate_pill_label(filename: str, title: str, snap: dict) -> str:
+    date_str = (snap.get("game_date") or "").split(" ")[0]
+    pop = int(snap.get("population") or 0)
+    if filename == "traffic.jpg":
+        detail = f"{int(snap.get('traffic_flow_pct') or 0)}% Flow"
+    elif filename == "pollution.jpg":
+        gp = int(snap.get("ground_pollution_pct") or 0)
+        dwp = int(snap.get("drinking_water_pollution_pct") if snap.get("drinking_water_pollution_pct") is not None else (snap.get("water_pollution_pct") or 0))
+        st = snap.get("sewage_treatment_pct")
+        if st is not None:
+            detail = f"Ground {gp}% · Sewage {int(st)}% Treated" + (f" · Drink Water {dwp}%" if dwp > 0 else "")
+        else:
+            detail = f"Ground {gp}% · Drink Water {dwp}%"
+    elif filename == "noise.jpg":
+        detail = f"Avg {int(snap.get('noise_pollution_pct') or 0)}%"
+    elif filename == "land_value.jpg":
+        detail = f"Avg ₡{int(snap.get('land_value_avg') or 0)}/m²"
+    elif filename == "transport.jpg":
+        detail = f"{int(snap.get('transit_riders_total') or 0):,} riders/wk · {int(snap.get('transit_lines_total') or 0)} lines"
+    elif filename == "districts.jpg":
+        detail = f"{int(snap.get('districts_count') or 0)} districts"
+    else:
+        detail = f"Pop {pop:,}"
+    if filename == "overhead.jpg":
+        return f"{title}   ·   {date_str}   ·   {detail}"
+    return f"{title}   ·   {detail}   ·   {date_str}   ·   Pop {pop:,}"
+
+
+def capture_report_card_plates(
+    run_logs: Path,
+    *,
+    host: str = DEFAULT_MOD_HOST,
+    port: int = DEFAULT_MOD_PORT,
+) -> list[Path]:
+    """Capture standardized top-down visual report card plates into runs/<run_id>/snapshots/."""
+    bounds = send_mod("city_bounds", host=host, port=port, timeout=15)
+    snap = send_mod("telemetry", "report_card", host=host, port=port, timeout=20)
+    cx, cz, width = report_card_camera_view(bounds)
+
+    snapshots_dir = run_logs.resolve() / "snapshots"
+    snapshots_dir.mkdir(parents=True, exist_ok=True)
+    saved: list[Path] = []
+    manifest_plates: list[dict] = []
+
+    for filename, overlay, title in REPORT_CARD_PLATES:
+        out_path = snapshots_dir / filename
+        try:
+            send_mod(
+                "cinema_shot",
+                f"{cx:.1f}", f"{cz:.1f}", f"{width:.1f}", f"{TRAFFIC_ROTATION:.1f}", f"{TRAFFIC_TILT:.1f}",
+                PLATE_WIDTH_PX, PLATE_HEIGHT_PX,
+                str(out_path), PLATE_JPG_QUALITY, overlay,
+                host=host, port=port, timeout=40,
+            )
+            if out_path.is_file():
+                stamp_hud_pill(out_path, _plate_pill_label(filename, title, snap), quality=PLATE_JPG_QUALITY)
+                saved.append(out_path)
+                manifest_plates.append({
+                    "file": filename,
+                    "overlay": overlay,
+                    "title": title,
+                    "caption": _plate_pill_label(filename, title, snap),
+                })
+        except (CinemaError, OSError):
+            continue
+
+    manifest = {
+        "captured_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "game_date": snap.get("game_date") or "",
+        "population": int(snap.get("population") or 0),
+        "camera": {"cx": round(cx, 1), "cz": round(cz, 1), "width": round(width, 1), "tilt": TRAFFIC_TILT},
+        "plates": manifest_plates,
+    }
+    (snapshots_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
+    return saved
 
 
 def auto_walkthrough_waypoints(bounds: dict) -> list[tuple[float, float, float, float, float, float]]:
@@ -429,6 +640,13 @@ def main() -> int:
     evo.add_argument("--run", required=True, help="run ID or path")
     evo.add_argument("--seconds", type=float, default=10.0, help="target timelapse duration in seconds")
 
+    tevo = sub.add_parser("traffic-evolution", help="stitch runs/<RUN>/evolution-traffic/ frames into traffic-evolution.mp4")
+    tevo.add_argument("--run", required=True, help="run ID or path")
+    tevo.add_argument("--seconds", type=float, default=10.0, help="target timelapse duration in seconds")
+
+    plates = sub.add_parser("plates", help="capture standardized top-down visual report card plates into runs/<RUN>/snapshots/")
+    plates.add_argument("--run", required=True, help="run ID or path")
+
     args = parser.parse_args()
     try:
         if args.command == "walkthrough":
@@ -456,6 +674,20 @@ def main() -> int:
                 return 1
             size_mb = out.stat().st_size / (1024 * 1024)
             print(f"Saved evolution timelapse: {out} ({size_mb:.1f} MB)")
+        elif args.command == "traffic-evolution":
+            run_dir = resolve_run_dir(args.run)
+            out = build_traffic_evolution_video(run_dir, target_seconds=args.seconds)
+            if out is None:
+                print(f"Not enough traffic frames in {run_dir / 'evolution-traffic'} to build a timelapse.")
+                return 1
+            size_mb = out.stat().st_size / (1024 * 1024)
+            print(f"Saved traffic evolution timelapse: {out} ({size_mb:.1f} MB)")
+        elif args.command == "plates":
+            run_dir = resolve_run_dir(args.run)
+            saved = capture_report_card_plates(run_dir)
+            print(f"Saved {len(saved)} report-card plates in {run_dir / 'snapshots'}")
+            for p in saved:
+                print(f"  {p.name}")
     except CinemaError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

@@ -275,6 +275,8 @@ namespace CitiesSkylinesAI
                 metricsCsv: arguments.OptionalText(0),
                 points: string.IsNullOrEmpty(arguments.OptionalText(1)) ? 16 : arguments.Integer(1)) },
             { "city_bounds", arguments => CsaiCinema.CityBounds() },
+            { "telemetry", arguments => CsaiTelemetry.SnapshotJson(arguments.OptionalText(0)) },
+            { "telemetry_drain", arguments => CsaiTelemetry.DrainSamplesJson() },
             { "cinema_shot", arguments => CsaiCinema.CinemaShot(
                 new CameraView
                 {
@@ -287,7 +289,8 @@ namespace CitiesSkylinesAI
                 widthPx: arguments.Integer(5),
                 heightPx: arguments.Integer(6),
                 path: arguments.Text(7),
-                jpgQuality: string.IsNullOrEmpty(arguments.OptionalText(8)) ? 90 : arguments.Integer(8)) },
+                jpgQuality: string.IsNullOrEmpty(arguments.OptionalText(8)) ? 90 : arguments.Integer(8),
+                overlayName: arguments.OptionalText(9)) },
             { "cinema_tour", arguments => CsaiCinema.CinemaTour(
                 framesDir: arguments.Text(0),
                 widthPx: arguments.Integer(1),

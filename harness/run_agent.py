@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import json
 import os
 import shlex
@@ -12,9 +13,18 @@ from datetime import datetime
 from pathlib import Path
 
 from agents import AGENTS, AgentCli, AgentRun
-from cinema import CinemaError, EvolutionRecorder, build_evolution_video, record_walkthrough
+from cinema import (
+    CinemaError,
+    EvolutionRecorder,
+    build_evolution_video,
+    build_traffic_evolution_video,
+    capture_report_card_plates,
+    record_walkthrough,
+)
 from csai import BAILOUT_FILE, MOD_HOST_VARIABLE, MOD_PORT_VARIABLE
+from export_metrics import upsert_run
 from problems import STATE_FOLDER_VARIABLE
+from telemetry import TelemetryRecorder
 from sandbox import (
     CONTAINER_CSAI_DIR,
     GameBridge,
@@ -240,12 +250,45 @@ def save_run_details(run_folder: Path, details: dict) -> None:
     (run_folder / "run.json").write_text(json.dumps(details, indent=2))
 
 
-def record_initial(run_folder: Path, agent: AgentCli, run: AgentRun, command: list[str], container_name: str) -> dict:
+def _short_sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
+def _git_commit_sha() -> str:
+    try:
+        res = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=REPOSITORY,
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+        return res.stdout.strip() if res.returncode == 0 else ""
+    except OSError:
+        return ""
+
+
+def record_initial(
+    run_folder: Path,
+    agent: AgentCli,
+    run: AgentRun,
+    command: list[str],
+    container_name: str,
+    *,
+    duration_minutes: float | None = None,
+    task_file: str = "",
+) -> dict:
     now = datetime.now().isoformat(timespec="seconds")
     details = {
         "agent": agent.name,
         "started": now,
         "max_turns": run.max_turns,
+        "duration_minutes": duration_minutes,
+        "task_file": task_file,
+        "task_hash": _short_sha256(run.task.split("\n---\n")[-1].strip()),
+        "system_prompt_hash": _short_sha256(run.system_prompt or ""),
+        "git_commit": _git_commit_sha(),
+        "host_overhead_seconds": 0.0,
         "model": run.model or agent.model,
         "effort": run.effort,
         "container": container_name,
@@ -335,11 +378,36 @@ def run_agent(
     fresh_context: bool = False,
     timeout_seconds: float | None = None,
     evolution: EvolutionRecorder | None = None,
-) -> tuple[int, bool]:
+    telemetry: TelemetryRecorder | None = None,
+    duration_minutes: float | None = None,
+    task_file: str = "",
+) -> tuple[int, bool, float]:
     session_num = len((existing_details or {}).get("sessions") or [1]) + 1 if resuming else 1
     container_name = f"csai-{folders.run_id}-s{session_num}" if resuming else f"csai-{folders.run_id}"
-    on_advance = evolution.on_advance_time_reply if evolution is not None else None
-    with GameBridge(on_advance_time=on_advance) as bridge:
+    if telemetry is not None:
+        telemetry.set_session_index(session_num)
+
+    hook_overhead = [0.0]
+    hook_lock = threading.Lock()
+
+    def on_advance(answer: dict) -> None:
+        t_hook = time.monotonic()
+        try:
+            traffic_pct: int | None = None
+            if telemetry is not None:
+                drained = telemetry.drain_after_advance()
+                latest = drained[-1] if drained else telemetry.last_sample
+                if latest and latest.get("traffic_flow_pct") is not None:
+                    traffic_pct = int(latest["traffic_flow_pct"])
+            if evolution is not None and not answer.get("bailout"):
+                evolution.on_advance_time_reply(answer, traffic_flow_pct=traffic_pct)
+        finally:
+            dt = time.monotonic() - t_hook
+            with hook_lock:
+                hook_overhead[0] += dt
+
+    hook = on_advance if (telemetry is not None or evolution is not None) else None
+    with GameBridge(on_advance_time=hook) as bridge:
         command = sandbox_command(agent, run, folders, bridge.host, bridge.port, container_name)
         if resuming:
             assert existing_details is not None
@@ -354,7 +422,15 @@ def run_agent(
             )
             transcript_mode = "a"
         else:
-            details = record_initial(folders.logs, agent, run, agent.command(run), container_name)
+            details = record_initial(
+                folders.logs,
+                agent,
+                run,
+                agent.command(run),
+                container_name,
+                duration_minutes=duration_minutes,
+                task_file=task_file,
+            )
             session_index = 1
             transcript_mode = "w"
 
@@ -392,10 +468,10 @@ def run_agent(
                     transcript.flush()
                     if number == 0 and stop_if_exposed(agent, line, process, container_name):
                         exit_code = 1
-                        return exit_code, False
+                        return exit_code, False, hook_overhead[0]
                     handle_stream_event(agent, line, folders, details, session_index)
                 exit_code = process.wait()
-                return exit_code, timed_out.is_set()
+                return exit_code, timed_out.is_set(), hook_overhead[0]
             except KeyboardInterrupt:
                 kill_container(container_name)
                 process.kill()
@@ -404,6 +480,9 @@ def run_agent(
             finally:
                 if timer is not None:
                     timer.cancel()
+                with hook_lock:
+                    added = round(hook_overhead[0], 2)
+                details["host_overhead_seconds"] = round(float(details.get("host_overhead_seconds") or 0.0) + added, 2)
                 record_session_end(folders.logs, details, exit_code)
 
 
@@ -421,9 +500,11 @@ def run_with_optional_duration(
     existing_details: dict | None = None,
     fresh_context: bool = False,
     evolution: EvolutionRecorder | None = None,
+    telemetry: TelemetryRecorder | None = None,
+    task_file: str = "",
 ) -> int:
     if duration_minutes is None:
-        exit_code, _ = run_agent(
+        exit_code, _, _ = run_agent(
             agent,
             initial_run,
             folders,
@@ -431,6 +512,9 @@ def run_with_optional_duration(
             existing_details=existing_details,
             fresh_context=fresh_context,
             evolution=evolution,
+            telemetry=telemetry,
+            duration_minutes=None,
+            task_file=task_file,
         )
         return exit_code
 
@@ -447,7 +531,7 @@ def run_with_optional_duration(
         if remaining <= 0:
             break
         t0 = time.monotonic()
-        exit_code, timed_out = run_agent(
+        exit_code, timed_out, overhead = run_agent(
             agent,
             current_run,
             folders,
@@ -456,7 +540,12 @@ def run_with_optional_duration(
             fresh_context=use_fresh,
             timeout_seconds=remaining,
             evolution=evolution,
+            telemetry=telemetry,
+            duration_minutes=duration_minutes,
+            task_file=task_file,
         )
+        # Credit back any host cinema/telemetry hook time so timed budgets remain fair vs --no-cinema
+        deadline += overhead
         elapsed_turn = time.monotonic() - t0
         details = load_run_details(folders.logs)
         if (folders.game_state / BAILOUT_FILE).exists():
@@ -514,7 +603,7 @@ def run_with_optional_duration(
         effort=current_run.effort,
         resume_session_id=sid,
     )
-    wrap_code, _ = run_agent(
+    wrap_code, _, _ = run_agent(
         agent,
         wrap_run,
         folders,
@@ -523,34 +612,73 @@ def run_with_optional_duration(
         fresh_context=use_fresh,
         timeout_seconds=WRAP_UP_GRACE_SECONDS,
         evolution=evolution,
+        telemetry=telemetry,
     )
     return wrap_code
 
 
-def finalize_cinema(folders: RunFolders, evolution: EvolutionRecorder | None) -> None:
+def finalize_telemetry(folders: RunFolders, telemetry: TelemetryRecorder | None) -> None:
+    if telemetry is not None:
+        try:
+            wait_for_game_stats(folders, wait_seconds=30.0)
+            telemetry.capture_snapshot("end")
+            telemetry.dump_native_history()
+        except GameNotReady:
+            pass
+    try:
+        ok, count = upsert_run(folders.logs)
+        if ok:
+            print(f"Saved run summary & indexed {count} telemetry rows into runs/evals.db", flush=True)
+    except Exception as exc:
+        print(f"Skipped evals.db update: {exc}", file=sys.stderr, flush=True)
+
+
+def finalize_cinema(
+    folders: RunFolders,
+    evolution: EvolutionRecorder | None,
+    telemetry: TelemetryRecorder | None = None,
+) -> None:
     if evolution is None:
         return
     try:
         wait_for_game_stats(folders, wait_seconds=45.0)
     except GameNotReady:
         return
+    traffic_pct = None
+    if telemetry is not None and telemetry.last_sample and telemetry.last_sample.get("traffic_flow_pct") is not None:
+        traffic_pct = int(telemetry.last_sample["traffic_flow_pct"])
     if evolution._manifest.get("frames"):
-        evolution.capture(force=True)
+        evolution.capture(force=True, traffic_flow_pct=traffic_pct)
+    try:
+        plates = capture_report_card_plates(folders.logs)
+        if plates:
+            print(f"Saved {len(plates)} visual report-card plates in {folders.logs / 'snapshots'}", flush=True)
+    except CinemaError as exc:
+        print(f"Skipped visual report-card plates: {exc}", file=sys.stderr, flush=True)
     frame_count = len(evolution._manifest.get("frames") or [])
-    if frame_count < 2:
-        return
+    if frame_count >= 2:
+        try:
+            evo_mp4 = build_evolution_video(folders.logs)
+            if evo_mp4 is not None:
+                print(f"Saved evolution timelapse ({frame_count} frames): {evo_mp4}", flush=True)
+        except CinemaError as exc:
+            print(f"Skipped evolution timelapse: {exc}", file=sys.stderr, flush=True)
+        try:
+            traffic_mp4 = build_traffic_evolution_video(folders.logs)
+            if traffic_mp4 is not None:
+                print(f"Saved traffic heatmap timelapse: {traffic_mp4}", flush=True)
+        except CinemaError as exc:
+            print(f"Skipped traffic heatmap timelapse: {exc}", file=sys.stderr, flush=True)
+        try:
+            print("Filming 14s 1080p live-traffic 3D city walkthrough...", flush=True)
+            tour_mp4 = record_walkthrough(folders.logs / "walkthrough.mp4")
+            print(f"Saved 3D walkthrough video: {tour_mp4}", flush=True)
+        except CinemaError as exc:
+            print(f"Skipped 3D walkthrough video: {exc}", file=sys.stderr, flush=True)
     try:
-        evo_mp4 = build_evolution_video(folders.logs)
-        if evo_mp4 is not None:
-            print(f"Saved evolution timelapse ({frame_count} frames): {evo_mp4}", flush=True)
-    except CinemaError as exc:
-        print(f"Skipped evolution timelapse: {exc}", file=sys.stderr, flush=True)
-    try:
-        print("Filming 14s live-traffic 3D city walkthrough...", flush=True)
-        tour_mp4 = record_walkthrough(folders.logs / "walkthrough.mp4")
-        print(f"Saved 3D walkthrough video: {tour_mp4}", flush=True)
-    except CinemaError as exc:
-        print(f"Skipped 3D walkthrough video: {exc}", file=sys.stderr, flush=True)
+        upsert_run(folders.logs)
+    except Exception:
+        pass
 
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
@@ -720,10 +848,13 @@ def run_resumed(arguments: argparse.Namespace) -> int:
         print(shlex.join(command))
         return 0
 
+    telemetry = TelemetryRecorder(folders.logs)
+    telemetry.capture_snapshot("resume")
     evolution = None if arguments.no_cinema else EvolutionRecorder(folders.logs)
     mode_note = "fresh context" if use_fresh else f"session {prior_sid}"
     print(f"Resuming {agent.name} ({mode_note}); logs in {folders.logs}", flush=True)
     exit_code = 1
+    interrupted = False
     try:
         exit_code = run_with_optional_duration(
             agent,
@@ -734,12 +865,17 @@ def run_resumed(arguments: argparse.Namespace) -> int:
             existing_details=details,
             fresh_context=use_fresh,
             evolution=evolution,
+            telemetry=telemetry,
         )
         return exit_code
+    except KeyboardInterrupt:
+        interrupted = True
+        raise
     finally:
         record_bailout_if_offered(folders)
-        if exit_code == 0:
-            finalize_cinema(folders, evolution)
+        finalize_telemetry(folders, telemetry)
+        if not interrupted:
+            finalize_cinema(folders, evolution, telemetry)
         folders.keep_workspace()
 
 
@@ -777,11 +913,15 @@ def main() -> int:
         print(shlex.join(command))
         folders.discard()
         return 0
+    telemetry = TelemetryRecorder(folders.logs)
+    start_sample = telemetry.capture_snapshot("start")
+    start_traffic_pct = int(start_sample["traffic_flow_pct"]) if (start_sample and start_sample.get("traffic_flow_pct") is not None) else None
     evolution = None if arguments.no_cinema else EvolutionRecorder(folders.logs)
     if evolution is not None:
-        evolution.capture(force=True)
+        evolution.capture(force=True, traffic_flow_pct=start_traffic_pct)
     print(f"Running {agent.name}; logs in {folders.logs}", flush=True)
     exit_code = 1
+    interrupted = False
     try:
         exit_code = run_with_optional_duration(
             agent,
@@ -789,12 +929,18 @@ def main() -> int:
             folders,
             duration_minutes=arguments.duration_minutes,
             evolution=evolution,
+            telemetry=telemetry,
+            task_file=arguments.task.name,
         )
         return exit_code
+    except KeyboardInterrupt:
+        interrupted = True
+        raise
     finally:
         record_bailout_if_offered(folders)
-        if exit_code == 0:
-            finalize_cinema(folders, evolution)
+        finalize_telemetry(folders, telemetry)
+        if not interrupted:
+            finalize_cinema(folders, evolution, telemetry)
         folders.keep_workspace()
 
 

@@ -65,15 +65,18 @@ def notes_directory(run_id: str) -> Path | None:
     return None
 
 
-def run_mtime_key(run_id: str) -> tuple[int, int]:
-    transcript_mtime = (RUNS / run_id / "transcript.jsonl").stat().st_mtime_ns
+def run_mtime_key(run_id: str) -> tuple[int, int, int]:
+    folder = RUNS / run_id
+    transcript_mtime = (folder / "transcript.jsonl").stat().st_mtime_ns
+    run_json_path = folder / "run.json"
+    run_json_mtime = run_json_path.stat().st_mtime_ns if run_json_path.is_file() else 0
     notes_mtime = 0
     notes_dir = notes_directory(run_id)
     if notes_dir is not None:
         for path in notes_dir.rglob("*"):
             if path.is_file():
                 notes_mtime = max(notes_mtime, path.stat().st_mtime_ns)
-    return transcript_mtime, notes_mtime
+    return transcript_mtime, notes_mtime, run_json_mtime
 
 
 def read_run(run_id: str) -> dict:
@@ -111,8 +114,8 @@ def is_note_path(rel_name: str) -> bool:
     return normalized.startswith("notes/")
 
 
-@lru_cache(maxsize=64)
-def parse_run(run_id: str, modified: tuple[int, int]) -> dict:
+@lru_cache(maxsize=256)
+def parse_run(run_id: str, modified: tuple[int, int, int]) -> dict:
     folder = RUNS / run_id
     details = json.loads((folder / "run.json").read_text())
     goal = details["task"].split(TASK_DIVIDER)[-1].strip()
@@ -509,7 +512,7 @@ def attach_result(step: dict, block: dict, run: dict) -> None:
 
 
 @lru_cache(maxsize=256)
-def thumbnail(run_id: str, index: int, modified: tuple[int, int]) -> bytes:
+def thumbnail(run_id: str, index: int, modified: tuple[int, int, int]) -> bytes:
     picture = Image.open(io.BytesIO(parse_run(run_id, modified)["images"][index][1])).convert("RGB")
     small = io.BytesIO()
     ImageOps.fit(picture, (THUMBNAIL_PIXELS, THUMBNAIL_PIXELS)).save(small, "JPEG", quality=82)
@@ -535,8 +538,46 @@ def asset_names() -> set[str]:
 
 VIDEO_FILES = {
     "evolution": "evolution.mp4",
+    "traffic_evolution": "traffic-evolution.mp4",
     "walkthrough": "walkthrough.mp4",
 }
+
+SNAPSHOT_PLATES = [
+    ("overhead.jpg", "Overhead View"),
+    ("traffic.jpg", "Traffic Heatmap"),
+    ("pollution.jpg", "Pollution"),
+    ("noise.jpg", "Noise Pollution"),
+    ("land_value.jpg", "Land Value"),
+    ("transport.jpg", "Public Transport"),
+    ("districts.jpg", "Districts"),
+]
+SNAPSHOT_ALLOWED = {filename for filename, _ in SNAPSHOT_PLATES}
+
+TELEMETRY_CHART_KEYS = (
+    "sample_index",
+    "wall_seconds",
+    "game_frame",
+    "game_date",
+    "population",
+    "demand_res",
+    "demand_com",
+    "demand_ind",
+    "traffic_flow_pct",
+    "road_congested_segments",
+    "money_cents",
+    "cash_delta_cents",
+    "happiness_overall",
+    "health_avg",
+    "unemployment_pct",
+    "ground_pollution_pct",
+    "drinking_water_pollution_pct",
+    "sewage_treatment_pct",
+    "noise_pollution_pct",
+    "problems_total",
+    "transit_riders_total",
+    "electricity_capacity_mw",
+    "electricity_consumption_mw",
+)
 
 
 def run_videos(run_id: str) -> dict[str, str]:
@@ -549,10 +590,81 @@ def run_videos(run_id: str) -> dict[str, str]:
     return found
 
 
+def run_snapshots(run_id: str) -> list[dict]:
+    snap_dir = RUNS / run_id / "snapshots"
+    if not snap_dir.is_dir():
+        return []
+    captions: dict[str, str] = {}
+    manifest_path = snap_dir / "manifest.json"
+    if manifest_path.is_file():
+        try:
+            manifest = json.loads(manifest_path.read_text())
+            for item in manifest.get("plates") or []:
+                if isinstance(item, dict) and item.get("file"):
+                    captions[item["file"]] = item.get("caption") or item.get("title") or item["file"]
+        except json.JSONDecodeError:
+            pass
+    plates = []
+    for filename, title in SNAPSHOT_PLATES:
+        path = snap_dir / filename
+        if path.is_file():
+            plates.append({
+                "file": filename,
+                "title": title,
+                "caption": captions.get(filename, title),
+                "url": f"/snapshots/{run_id}/{filename}?v={path.stat().st_mtime_ns}",
+            })
+    return plates
+
+
+@lru_cache(maxsize=128)
+def _read_telemetry_series_cached(run_id: str, telemetry_mtime: int) -> tuple[dict, ...]:
+    path = RUNS / run_id / "telemetry.jsonl"
+    if not path.is_file():
+        return ()
+    series = []
+    with path.open() as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                raw = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(raw, dict):
+                continue
+            entry = {k: raw.get(k) for k in TELEMETRY_CHART_KEYS}
+            if entry["drinking_water_pollution_pct"] is None and raw.get("water_pollution_pct") is not None:
+                entry["drinking_water_pollution_pct"] = raw.get("water_pollution_pct")
+            series.append(entry)
+    return tuple(series)
+
+
+def read_telemetry_series(run_id: str) -> list[dict]:
+    path = RUNS / run_id / "telemetry.jsonl"
+    if not path.is_file():
+        return []
+    return list(_read_telemetry_series_cached(run_id, path.stat().st_mtime_ns))
+
+
+def read_run_summary_file(run_id: str) -> dict | None:
+    path = RUNS / run_id / "summary.json"
+    if not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text())
+    except json.JSONDecodeError:
+        return None
+
+
 def run_page(run: dict) -> dict:
     return {key: value for key, value in run.items() if key != "images"} | {
         "live": still_running(run),
         "videos": run_videos(run["id"]),
+        "snapshots": run_snapshots(run["id"]),
+        "telemetry": read_telemetry_series(run["id"]),
+        "summary": read_run_summary_file(run["id"]),
     }
 
 
@@ -560,6 +672,15 @@ def still_running(run: dict) -> bool:
     last_written = (RUNS / run["id"] / "transcript.jsonl").stat().st_mtime
     if (LIVE_RUNS / run["id"]).is_dir():
         return time.time() - last_written < QUIET_SECONDS
+    run_json = RUNS / run["id"] / "run.json"
+    if run_json.is_file():
+        try:
+            details = json.loads(run_json.read_text())
+            sessions = details.get("sessions") or []
+            if sessions and sessions[-1].get("ended"):
+                return False
+        except json.JSONDecodeError:
+            pass
     return run["duration_seconds"] is None and time.time() - last_written < QUIET_SECONDS
 
 
@@ -581,6 +702,12 @@ class Viewer(BaseHTTPRequestHandler):
                 self.send_error(404)
             else:
                 self.reply_video(media_path)
+        elif len(parts) == 3 and parts[0] == "snapshots" and parts[1] in known and parts[2] in SNAPSHOT_ALLOWED:
+            snap_path = RUNS / parts[1] / "snapshots" / parts[2]
+            if not snap_path.is_file():
+                self.send_error(404)
+            else:
+                self.reply("image/jpeg", snap_path.read_bytes())
         elif len(parts) == 3 and parts[0] in ("images", "thumbnails") and parts[1] in known and parts[2].isdigit():
             run, index = read_run(parts[1]), int(parts[2])
             if index >= len(run["images"]):

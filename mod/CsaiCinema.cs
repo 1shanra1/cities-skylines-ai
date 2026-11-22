@@ -21,6 +21,8 @@ namespace CitiesSkylinesAI
     public static class CsaiCinema
     {
         private const int ShotWarmupFrames = 15;
+        private const int MaxOverlayWarmupFrames = 180;
+        private const int ExtraOverlayFrames = 3;
         private const int TourWarmupFrames = 25;
         private const float AutomaticAspect = 0f;
         private const float BucketSize = 200f;
@@ -228,7 +230,8 @@ namespace CitiesSkylinesAI
             int widthPx,
             int heightPx,
             string path,
-            int jpgQuality)
+            int jpgQuality,
+            string overlayName = "")
         {
             if (widthPx <= 0 || heightPx <= 0)
                 return CsaiJson.Error("width and height must be greater than 0");
@@ -243,8 +246,19 @@ namespace CitiesSkylinesAI
             view.InfoMode = InfoManager.InfoMode.None;
             view.InfoSubMode = InfoManager.SubInfoMode.Default;
 
-            CsaiMainThread.RunOverFrames(CaptureShotRoutine(view, widthPx, heightPx, path, jpgQuality));
-            return CsaiJson.Ok("path", path, "width_px", widthPx, "height_px", heightPx);
+            if (string.Equals(overlayName, "zones", StringComparison.OrdinalIgnoreCase))
+            {
+                view.RenderZones = true;
+            }
+            else if (!string.IsNullOrEmpty(overlayName) && !string.Equals(overlayName, "plain", StringComparison.OrdinalIgnoreCase))
+            {
+                ResolvedInfoView resolved = CsaiSimulationThread.Run(() => CsaiInfoViews.ResolveHostOverlay(overlayName));
+                view.InfoMode = resolved.View.Mode;
+                view.InfoSubMode = resolved.SubMode;
+            }
+
+            CsaiMainThread.RunOverFrames(CaptureShotRoutine(view, widthPx, heightPx, path, jpgQuality), timeoutMs: 60000);
+            return CsaiJson.Ok("path", path, "width_px", widthPx, "height_px", heightPx, "overlay", overlayName ?? "");
         }
 
         public static string CinemaTour(
@@ -275,7 +289,7 @@ namespace CitiesSkylinesAI
             int originalSpeed = CsaiSimulationThread.Run(() => Singleton<SimulationManager>.instance.SelectedSimulationSpeed);
             try
             {
-                CsaiMainThread.RunOverFrames(RecordTourRoutine(waypoints, widthPx, heightPx, totalFrames, liveTraffic, framesDir));
+                CsaiMainThread.RunOverFrames(RecordTourRoutine(waypoints, widthPx, heightPx, totalFrames, liveTraffic, framesDir), timeoutMs: 180000);
             }
             finally
             {
@@ -320,15 +334,33 @@ namespace CitiesSkylinesAI
             try
             {
                 controller.enabled = false;
-                terrain.RenderZones = false;
-                info.SetCurrentMode(InfoManager.InfoMode.None, InfoManager.SubInfoMode.Default);
+                terrain.RenderZones = view.RenderZones;
+                info.SetCurrentMode(view.InfoMode, view.InfoSubMode);
                 sim.m_enableDayNight = false;
                 original.SwitchOffBlurAndHaze();
 
-                for (int i = 0; i < ShotWarmupFrames; i++)
+                int warmup = 0;
+                while (warmup < ShotWarmupFrames
+                    || (view.InfoMode != InfoManager.InfoMode.None && !OverlayReady(info, view) && warmup < MaxOverlayWarmupFrames))
                 {
                     CsaiScreenshot.Hold(camera, view);
                     yield return new WaitForEndOfFrame();
+                    warmup++;
+                }
+
+                if (view.InfoMode != InfoManager.InfoMode.None)
+                {
+                    if (Singleton<DistrictManager>.exists
+                        && Singleton<DistrictManager>.instance.NamesVisible
+                        && Singleton<DistrictManager>.instance.m_districtCount > 0)
+                    {
+                        Singleton<DistrictManager>.instance.NamesModified();
+                    }
+                    for (int extra = 0; extra < ExtraOverlayFrames; extra++)
+                    {
+                        CsaiScreenshot.Hold(camera, view);
+                        yield return new WaitForEndOfFrame();
+                    }
                 }
 
                 yield return null;
@@ -352,6 +384,15 @@ namespace CitiesSkylinesAI
                 info.SetCurrentMode(originalMode, originalSubMode);
                 original.RestoreTo(controller, camera);
             }
+        }
+
+        private static bool OverlayReady(InfoManager info, CameraView view)
+        {
+            if (info.CurrentMode != view.InfoMode || info.CurrentSubMode != view.InfoSubMode)
+                return false;
+            if (Singleton<CoverageManager>.exists && Singleton<CoverageManager>.instance.WaitingForIt())
+                return false;
+            return true;
         }
 
         private static IEnumerator RecordTourRoutine(

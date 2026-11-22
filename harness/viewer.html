@@ -75,8 +75,28 @@ h1 { font-weight: 800; font-size: 28px; line-height: 1.2; margin: 0 0 14px; max-
 .column { position: relative; max-width: 980px; margin: 0 auto; padding: 1px 44px 140px; }
 .column::before { content: ""; position: absolute; top: 0; bottom: 156px; left: 103px; width: 14px; border-radius: 0 0 7px 7px; background: repeating-linear-gradient(var(--lane) 0 9px, transparent 9px 22px) center / 2px 100% no-repeat, var(--road-fill); }
 .prompt { position: relative; margin: 0 0 30px 96px; }
-.prompt[hidden], .notes-drawer[hidden], .videos-drawer[hidden] { display: none; }
-.notes-drawer, .videos-drawer { position: relative; margin: 0 0 30px 96px; display: grid; gap: 14px; }
+.prompt[hidden], .notes-drawer[hidden], .videos-drawer[hidden], .charts-drawer[hidden] { display: none; }
+.notes-drawer, .videos-drawer, .charts-drawer { position: relative; margin: 0 0 30px 96px; display: grid; gap: 14px; }
+.kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 10px; }
+.kpi-card { padding: 10px 14px; border-radius: 12px; background: var(--panel); border-bottom: 2px solid var(--edge); }
+.kpi-card .kpi-label { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.kpi-card .kpi-val { font-size: 19px; font-weight: 800; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.kpi-card .kpi-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+.chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; }
+.chart-card { padding: 14px 16px 12px; }
+.chart-card .chart-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 8px; }
+.chart-card .chart-title { font: 800 13.5px var(--font); color: var(--ink); }
+.chart-card .chart-legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: 11.5px; font-weight: 700; color: var(--muted); }
+.chart-card .chart-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.chart-card .chart-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 99px; }
+.chart-card svg { display: block; width: 100%; height: auto; }
+.plates-section { padding: 14px 16px 16px; }
+.plates-section .doc-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 10px; }
+.plates-section .doc-path { font: 800 14px var(--font); color: var(--ink); }
+.plates-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.plate-card { background: var(--block); border-radius: 10px; overflow: hidden; cursor: zoom-in; border: 1px solid var(--edge); }
+.plate-card img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
+.plate-card .plate-cap { padding: 7px 10px; font-size: 12px; font-weight: 700; color: var(--ink); }
 .video-card { padding: 14px 18px 16px; border-left: 4px solid var(--c-look); }
 .video-card .doc-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 10px; }
 .video-card .doc-path { font: 800 14px var(--font); color: var(--ink); }
@@ -680,6 +700,7 @@ function renderVideosDrawer(drawer, videos) {
   const entries = [
     ["walkthrough", "3D City Walkthrough", "Live multi-zoom flythrough of the finished city"],
     ["evolution", "City Evolution Timelapse", "Neutral 3D isometric growth across the run"],
+    ["traffic_evolution", "Traffic Heatmap Timelapse", "Top-down road congestion evolution across the run"],
   ].filter(([key]) => videos && videos[key])
   const serialized = JSON.stringify(entries.map(([key]) => [key, videos[key]]))
   if (drawer.shown === serialized) return entries.length
@@ -699,7 +720,221 @@ function renderVideosDrawer(drawer, videos) {
   return entries.length
 }
 
-function headUpDisplay(prompt, notesDrawer, videosDrawer, notesCount, videosCount) {
+function escapeSvgText(text) {
+  return String(text ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+}
+
+function buildLineChartSvg(rows, seriesSpecs, opts = {}) {
+  const W = 420, H = 156, padL = 46, padR = 14, padT = 12, padB = 24
+  const plotW = W - padL - padR
+  const plotH = H - padT - padB
+  const allVals = []
+  for (const row of rows) {
+    for (const s of seriesSpecs) {
+      const v = s.get(row)
+      if (v != null && Number.isFinite(v)) allVals.push(v)
+    }
+  }
+  if (!allVals.length) return ""
+  let yMin = opts.min != null ? opts.min : Math.min(...allVals)
+  let yMax = opts.max != null ? opts.max : Math.max(...allVals)
+  if (opts.includeZero) {
+    yMin = Math.min(yMin, 0)
+    yMax = Math.max(yMax, 0)
+  }
+  if (yMax <= yMin) yMax = yMin + 1
+  const spanY = yMax - yMin
+  const fmt = opts.fmt || ((v) => {
+    if (Math.abs(v) >= 1000) return `${(v / 1000).toFixed(1)}k`
+    return spanY < 4 ? v.toFixed(1) : `${Math.round(v)}`
+  })
+
+  // Space X proportionally by game_frame when available so irregular intervals are faithful
+  const frames = rows.map((r, i) => (r.game_frame != null && Number.isFinite(Number(r.game_frame)) ? Number(r.game_frame) : i))
+  const fMin = Math.min(...frames), fMax = Math.max(...frames)
+  const xAt = (i) => padL + (fMax > fMin ? ((frames[i] - fMin) / (fMax - fMin)) * plotW : (rows.length > 1 ? (i / (rows.length - 1)) * plotW : plotW * 0.5))
+  const yAt = (v) => padT + plotH - ((v - yMin) / (yMax - yMin)) * plotH
+
+  let grid = ""
+  const steps = spanY < 4 && opts.min == null ? 2 : 4
+  for (let g = 0; g <= steps; g++) {
+    const val = yMin + spanY * (g / steps)
+    const y = yAt(val).toFixed(1)
+    grid += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="currentColor" stroke-opacity="0.11" stroke-width="1"/>`
+    grid += `<text x="${padL - 6}" y="${(Number(y) + 3.5).toFixed(1)}" text-anchor="end" font-size="9.5" fill="currentColor" fill-opacity="0.58">${escapeSvgText(fmt(val))}</text>`
+  }
+  if (opts.refLine != null && opts.refLine >= yMin && opts.refLine <= yMax) {
+    const ry = yAt(opts.refLine).toFixed(1)
+    grid += `<line x1="${padL}" y1="${ry}" x2="${W - padR}" y2="${ry}" stroke="currentColor" stroke-opacity="0.32" stroke-dasharray="4 3" stroke-width="1"/>`
+  }
+
+  let paths = ""
+  for (const s of seriesSpecs) {
+    const pts = []
+    for (let i = 0; i < rows.length; i++) {
+      const v = s.get(rows[i])
+      if (v != null && Number.isFinite(v)) pts.push(`${xAt(i).toFixed(1)},${yAt(v).toFixed(1)}`)
+    }
+    if (pts.length === 1) {
+      const [cx, cy] = pts[0].split(",")
+      paths += `<circle cx="${cx}" cy="${cy}" r="3.5" fill="${s.color}"/>`
+    } else if (pts.length > 1) {
+      paths += `<polyline fill="none" stroke="${s.color}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" points="${pts.join(" ")}"/>`
+    }
+  }
+
+  const firstDate = escapeSvgText((rows[0].game_date || "").split(" ")[0])
+  const lastDate = escapeSvgText((rows[rows.length - 1].game_date || "").split(" ")[0])
+  let labels = ""
+  if (rows.length <= 1 || firstDate === lastDate) {
+    labels = `<text x="${(padL + plotW * 0.5).toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="9.5" fill="currentColor" fill-opacity="0.58">${firstDate}</text>`
+  } else {
+    const midDate = rows.length > 2 ? escapeSvgText((rows[Math.floor(rows.length / 2)].game_date || "").split(" ")[0]) : ""
+    labels = `<text x="${padL}" y="${H - 6}" font-size="9.5" fill="currentColor" fill-opacity="0.58">${firstDate}</text>`
+      + (midDate && midDate !== firstDate && midDate !== lastDate ? `<text x="${(padL + plotW * 0.5).toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="9.5" fill="currentColor" fill-opacity="0.58">${midDate}</text>` : "")
+      + `<text x="${W - padR}" y="${H - 6}" text-anchor="end" font-size="9.5" fill="currentColor" fill-opacity="0.58">${lastDate}</text>`
+  }
+
+  return `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true">${grid}${paths}${labels}</svg>`
+}
+
+function renderChartsDrawer(drawer, telemetry, snapshots, summary) {
+  const rows = telemetry || []
+  const plates = snapshots || []
+  const count = rows.length + plates.length
+  const summaryKey = summary ? [summary.telemetry_samples_count, summary.total_tool_calls, summary.tool_error_rate, summary.look_calls, summary.duration_seconds] : null
+  const serialized = JSON.stringify([rows.length, rows.length ? rows[rows.length - 1] : null, plates, summaryKey])
+  if (drawer.shown === serialized) return count
+  drawer.shown = serialized
+  drawer.replaceChildren()
+
+  if (!rows.length && !plates.length) {
+    drawer.append(make("div", "note-doc panel", "No telemetry or report-card plates recorded for this run yet."))
+    return 0
+  }
+
+  const latest = rows.length ? rows[rows.length - 1] : null
+  if (latest || summary) {
+    const kpis = drawer.appendChild(make("div", "kpi-grid"))
+    const addKpi = (label, val, sub = "") => {
+      const card = kpis.appendChild(make("div", "kpi-card"))
+      card.append(make("div", "kpi-label", label), make("div", "kpi-val", val))
+      if (sub) card.append(make("div", "kpi-sub", sub))
+    }
+    if (latest) {
+      const cf = Math.round((latest.cash_delta_cents || 0) / 100)
+      const cfText = cf > 0 ? `+₡${cf.toLocaleString()}` : cf < 0 ? `-₡${Math.abs(cf).toLocaleString()}` : "₡0"
+      const healthText = latest.health_avg != null ? `${latest.health_avg}%` : "–"
+      addKpi("Population", (latest.population || 0).toLocaleString(), `${rows.length} samples`)
+      addKpi("Traffic Flow", `${latest.traffic_flow_pct ?? 0}%`, `${latest.road_congested_segments ?? 0} congested roads`)
+      addKpi("Weekly Cashflow", cfText, `Treasury ₡${Math.round((latest.money_cents || 0) / 100).toLocaleString()}`)
+      addKpi("Happiness / Health", `${latest.happiness_overall ?? 0}% / ${healthText}`, `Unemployment ${latest.unemployment_pct ?? 0}%`)
+    }
+    if (summary && summary.total_tool_calls != null) {
+      const errPct = ((summary.tool_error_rate || 0) * 100).toFixed(1)
+      addKpi("Tool Calls", `${summary.total_tool_calls}`, `${errPct}% error rate · ${summary.look_calls || 0} looks`)
+    }
+  }
+
+  if (rows.length >= 1) {
+    const grid = drawer.appendChild(make("div", "chart-grid"))
+    const charts = [
+      {
+        title: "Population Growth",
+        series: [{ label: "Population", color: "#34d399", get: (r) => r.population }],
+        opts: { includeZero: true },
+      },
+      {
+        title: "R / C / I Demand (0–100)",
+        series: [
+          { label: "Res", color: "#22c55e", get: (r) => r.demand_res },
+          { label: "Com", color: "#3b82f6", get: (r) => r.demand_com },
+          { label: "Ind", color: "#f59e0b", get: (r) => r.demand_ind },
+        ],
+        opts: { min: 0, max: 100, refLine: 50 },
+      },
+      {
+        title: "Traffic Flow %",
+        series: [{ label: "Flow %", color: "#f97316", get: (r) => r.traffic_flow_pct }],
+        opts: { min: 0, max: 100, refLine: 80, fmt: (v) => `${Math.round(v)}%` },
+      },
+      {
+        title: "Weekly Cashflow (₡/wk)",
+        series: [{ label: "Net/wk", color: "#38bdf8", get: (r) => (r.cash_delta_cents != null ? r.cash_delta_cents / 100 : null) }],
+        opts: { includeZero: true, refLine: 0 },
+      },
+      {
+        title: "Happiness & Health (%)",
+        series: [
+          { label: "Happiness", color: "#a855f7", get: (r) => r.happiness_overall },
+          { label: "Health", color: "#14b8a6", get: (r) => r.health_avg },
+        ],
+        opts: { min: 0, max: 100, fmt: (v) => `${Math.round(v)}%` },
+      },
+      {
+        title: "Problems & Congested Roads",
+        series: [
+          { label: "Problems", color: "#ef4444", get: (r) => r.problems_total },
+          { label: "Congested", color: "#eab308", get: (r) => r.road_congested_segments },
+        ],
+        opts: { includeZero: true },
+      },
+      {
+        title: "Pollution & Noise (%)",
+        series: [
+          { label: "Ground", color: "#a16207", get: (r) => r.ground_pollution_pct },
+          { label: "Noise", color: "#ec4899", get: (r) => r.noise_pollution_pct },
+          { label: "Sewage Trt", color: "#06b6d4", get: (r) => r.sewage_treatment_pct },
+        ],
+        opts: { min: 0, max: 100, fmt: (v) => `${Math.round(v)}%` },
+      },
+      {
+        title: "Power Capacity vs Usage (MW)",
+        series: [
+          { label: "Capacity", color: "#facc15", get: (r) => r.electricity_capacity_mw },
+          { label: "Usage", color: "#fb923c", get: (r) => r.electricity_consumption_mw },
+        ],
+        opts: { includeZero: true },
+      },
+    ]
+
+    for (const c of charts) {
+      const card = grid.appendChild(make("div", "chart-card panel"))
+      const head = card.appendChild(make("div", "chart-head"))
+      head.append(make("span", "chart-title", c.title))
+      const leg = head.appendChild(make("div", "chart-legend"))
+      for (const s of c.series) {
+        const item = leg.appendChild(make("span"))
+        const dot = item.appendChild(make("i"))
+        dot.style.background = s.color
+        item.append(document.createTextNode(s.label))
+      }
+      const svgMarkup = buildLineChartSvg(rows, c.series, c.opts)
+      const svgNode = svgMarkup ? drawing(svgMarkup) : null
+      if (svgNode) card.append(svgNode)
+      else card.append(make("div", "label", "No data yet"))
+    }
+  }
+
+  if (plates.length) {
+    const section = drawer.appendChild(make("div", "plates-section panel"))
+    const head = section.appendChild(make("div", "doc-head"))
+    head.append(make("span", "doc-path", "Visual Report Card Plates"), make("span", "label", "Click any plate to zoom"))
+    const grid = section.appendChild(make("div", "plates-grid"))
+    for (const plate of plates) {
+      const card = grid.appendChild(make("div", "plate-card"))
+      const img = card.appendChild(make("img"))
+      img.src = plate.url
+      img.alt = plate.caption || plate.title
+      img.loading = "lazy"
+      card.append(make("div", "plate-cap", plate.title))
+      card.onclick = () => openPicture(plate.url)
+    }
+  }
+  return count
+}
+
+function headUpDisplay(prompt, notesDrawer, videosDrawer, chartsDrawer, notesCount, videosCount, chartsCount) {
   const bar = make("div", "hud panel")
   for (const [name, colour] of GAUGES) {
     const gauge = bar.appendChild(make("div", "gauge"))
@@ -710,6 +945,9 @@ function headUpDisplay(prompt, notesDrawer, videosDrawer, notesCount, videosCoun
     gauge.appendChild(make("span", "", "–")).dataset.gauge = name
   }
   const actions = bar.appendChild(make("div", "hud-actions"))
+  const chartsBtn = actions.appendChild(make("button", "", "Charts"))
+  chartsBtn.id = "charts-toggle"
+  chartsBtn.hidden = chartsCount === 0
   const videosBtn = actions.appendChild(make("button", "", `Videos (${videosCount})`))
   videosBtn.id = "videos-toggle"
   videosBtn.hidden = videosCount === 0
@@ -718,7 +956,7 @@ function headUpDisplay(prompt, notesDrawer, videosDrawer, notesCount, videosCoun
   const promptBtn = actions.appendChild(make("button", "", "Prompt"))
   const toggleDrawer = (target, btn) => {
     const opening = target.hidden
-    for (const [el, b] of [[videosDrawer, videosBtn], [notesDrawer, notesBtn], [prompt, promptBtn]]) {
+    for (const [el, b] of [[chartsDrawer, chartsBtn], [videosDrawer, videosBtn], [notesDrawer, notesBtn], [prompt, promptBtn]]) {
       el.hidden = true
       b.classList.remove("active")
     }
@@ -727,6 +965,7 @@ function headUpDisplay(prompt, notesDrawer, videosDrawer, notesCount, videosCoun
       btn.classList.add("active")
     }
   }
+  chartsBtn.onclick = () => toggleDrawer(chartsDrawer, chartsBtn)
   videosBtn.onclick = () => toggleDrawer(videosDrawer, videosBtn)
   notesBtn.onclick = () => toggleDrawer(notesDrawer, notesBtn)
   promptBtn.onclick = () => toggleDrawer(prompt, promptBtn)
@@ -829,7 +1068,7 @@ function updateSidebarLabel(run) {
   link.textContent = day(run.started) + population
 }
 
-function follow(shown, timeline, notesDrawer, videosDrawer) {
+function follow(shown, timeline, notesDrawer, videosDrawer, chartsDrawer) {
   setTimeout(async () => {
     if (!timeline.isConnected) return
     const run = await (await fetch(`/api/runs/${shown.id}`)).json()
@@ -848,12 +1087,15 @@ function follow(shown, timeline, notesDrawer, videosDrawer) {
       videosBtn.textContent = `Videos (${vCount})`
       videosBtn.hidden = vCount === 0
     }
+    const cCount = renderChartsDrawer(chartsDrawer, run.telemetry || [], run.snapshots || [], run.summary || null)
+    const chartsBtn = document.getElementById("charts-toggle")
+    if (chartsBtn) chartsBtn.hidden = cCount === 0
     const tookEl = document.getElementById("took")
     if (tookEl) tookEl.textContent = took(run)
     if (landmarkCount(run) !== landmarkCount(shown)) showCity(run)
     if (atEnd && stepsChanged) stayAtEnd(timeline)
     showCityAtScroll()
-    if (run.live) follow(run, timeline, notesDrawer, videosDrawer)
+    if (run.live) follow(run, timeline, notesDrawer, videosDrawer, chartsDrawer)
   }, FOLLOW_MS)
 }
 
@@ -875,13 +1117,16 @@ async function showRun(id) {
   const videosDrawer = make("div", "videos-drawer")
   videosDrawer.hidden = true
   const videosCount = renderVideosDrawer(videosDrawer, run.videos || {})
-  column.append(headUpDisplay(prompt, notesDrawer, videosDrawer, notesFiles.length, videosCount), videosDrawer, notesDrawer, prompt)
+  const chartsDrawer = make("div", "charts-drawer")
+  chartsDrawer.hidden = true
+  const chartsCount = renderChartsDrawer(chartsDrawer, run.telemetry || [], run.snapshots || [], run.summary || null)
+  column.append(headUpDisplay(prompt, notesDrawer, videosDrawer, chartsDrawer, notesFiles.length, videosCount, chartsCount), chartsDrawer, videosDrawer, notesDrawer, prompt)
   const timeline = column.appendChild(make("div", "timeline"))
   timeline.appendChild(make("div", "car")).append(drawing('<svg viewBox="0 0 12 24"><rect class="shell" width="12" height="24" rx="4"/><rect class="glass" x="2" y="5" width="8" height="4.5" rx="1.5"/><rect class="glass" x="2.5" y="16.5" width="7" height="3" rx="1.2"/></svg>'))
   for (const link of document.querySelectorAll("nav a")) link.classList.toggle("open", link.hash === "#" + id)
   window.scrollTo(0, 0)
   showSteps(timeline, run.steps)
-  if (run.live) follow(run, timeline, notesDrawer, videosDrawer)
+  if (run.live) follow(run, timeline, notesDrawer, videosDrawer, chartsDrawer)
 }
 
 async function start() {

@@ -61,6 +61,7 @@ namespace CitiesSkylinesAI
             uint stopFrame = s_stopFrame;
             if (stopFrame == NoStopFrame)
                 return;
+            CsaiTelemetry.SampleIfWeeklyDue();
             if (CsaiPopUps.IsBailoutOffered())
             {
                 Pause();

@@ -14,6 +14,7 @@ namespace CitiesSkylinesAI
 
         public static void StartForNewlyLoadedCity()
         {
+            CsaiTelemetry.Reset();
             CsaiClock.Pause();
             Start();
         }
@@ -26,6 +27,7 @@ namespace CitiesSkylinesAI
 
         public static void Stop()
         {
+            CsaiTelemetry.Reset();
             CsaiBridge.Stop();
             CsaiMainThread.Uninstall();
         }

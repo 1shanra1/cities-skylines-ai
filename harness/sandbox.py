@@ -18,7 +18,22 @@ IMAGE_NAME = "csai-agent"
 CONTAINER_CSAI_DIR = Path("/opt/csai")
 CONTAINER_HOME = Path("/home/agent")
 CONTAINER_MEMORY = "2G"
-HOST_ONLY_MODULES = {"agents.py", "cinema.py", "run_agent.py", "sandbox.py", "view_runs.py"}
+HOST_ONLY_MODULES = {
+    "agents.py",
+    "cinema.py",
+    "export_metrics.py",
+    "run_agent.py",
+    "sandbox.py",
+    "telemetry.py",
+    "view_runs.py",
+}
+HOST_ONLY_BRIDGE_COMMANDS = {
+    b"telemetry",
+    b"telemetry_drain",
+    b"cinema_shot",
+    b"cinema_tour",
+    b"city_bounds",
+}
 
 
 @dataclass(frozen=True)
@@ -68,33 +83,26 @@ class GameBridge:
             threading.Thread(target=self._forward, args=(client,), daemon=True).start()
 
     def _forward(self, client: socket.socket) -> None:
-        try:
-            upstream = socket.create_connection(self._target, timeout=10)
-            upstream.settimeout(None)
-        except OSError:
-            client.close()
-            return
-        if self._on_advance_time is None:
-            threading.Thread(target=_relay, args=(client, upstream), daemon=True).start()
-            threading.Thread(target=_relay, args=(upstream, client), daemon=True).start()
-            return
-        self._forward_with_hook(client, upstream)
-
-    def _forward_with_hook(self, client: socket.socket, upstream: socket.socket) -> None:
+        upstream: socket.socket | None = None
         try:
             request = _read_line_bytes(client)
             if not request:
                 return
+            cmd = request.split(b"\t", 1)[0].strip()
+            if cmd in HOST_ONLY_BRIDGE_COMMANDS:
+                client.sendall(b'{"ok":false,"error":"command not permitted from sandbox"}\n')
+                return
+            upstream = socket.create_connection(self._target, timeout=10)
+            upstream.settimeout(None)
             upstream.sendall(request)
             reply = _read_line_bytes(upstream)
-            if request.startswith(b"advance_time\t") and reply.strip():
+            if self._on_advance_time is not None and cmd == b"advance_time" and reply.strip():
                 try:
                     answer = json.loads(reply)
                 except json.JSONDecodeError:
                     answer = None
-                if isinstance(answer, dict) and answer.get("ok") and not answer.get("bailout"):
+                if isinstance(answer, dict) and answer.get("ok"):
                     try:
-                        assert self._on_advance_time is not None
                         self._on_advance_time(answer)
                     except Exception:
                         pass
@@ -103,10 +111,11 @@ class GameBridge:
         except OSError:
             pass
         finally:
-            try:
-                upstream.close()
-            except OSError:
-                pass
+            if upstream is not None:
+                try:
+                    upstream.close()
+                except OSError:
+                    pass
             try:
                 client.close()
             except OSError:

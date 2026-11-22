@@ -481,9 +481,19 @@ namespace CitiesSkylinesAI
 
         public static ResolvedInfoView Resolve(string viewName, string tabName = "")
         {
+            return ResolveCore(viewName, tabName, enforceUnlock: true);
+        }
+
+        internal static ResolvedInfoView ResolveHostOverlay(string viewName, string tabName = "")
+        {
+            return ResolveCore(viewName, tabName, enforceUnlock: false);
+        }
+
+        private static ResolvedInfoView ResolveCore(string viewName, string tabName, bool enforceUnlock)
+        {
             InfoViewSpec view = FindView(viewName);
             string title = view.Title();
-            if (!IsModeUnlocked(view.Mode))
+            if (enforceUnlock && !IsModeUnlocked(view.Mode))
                 throw new InvalidOperationException($"'{title}' info view is not unlocked yet" + CsaiEconomy.LockSuffix(ModeMilestone(view.Mode)));
 
             if (string.IsNullOrEmpty(tabName))
@@ -491,7 +501,7 @@ namespace CitiesSkylinesAI
                 if (view.Tabs != null && view.Tabs.Length > 0)
                 {
                     InfoTabSpec first = view.Tabs[0];
-                    if (first.IsUnlocked != null && !first.IsUnlocked())
+                    if (enforceUnlock && first.IsUnlocked != null && !first.IsUnlocked())
                         throw new InvalidOperationException($"'{title}' ({first.Title}) is not unlocked yet" + CsaiEconomy.LockSuffix(first.Milestone?.Invoke()));
                     return new ResolvedInfoView { View = view, SubMode = first.SubMode, TabSlug = first.Slug, TabTitle = first.Title };
                 }
@@ -502,7 +512,7 @@ namespace CitiesSkylinesAI
                 throw new ArgumentException($"'{title}' does not have tabs");
 
             InfoTabSpec tab = FindTab(view, tabName);
-            if (tab.IsUnlocked != null && !tab.IsUnlocked())
+            if (enforceUnlock && tab.IsUnlocked != null && !tab.IsUnlocked())
                 throw new InvalidOperationException($"'{title}' tab '{tab.Title}' is not unlocked yet" + CsaiEconomy.LockSuffix(tab.Milestone?.Invoke()));
 
             return new ResolvedInfoView { View = view, SubMode = tab.SubMode, TabSlug = tab.Slug, TabTitle = tab.Title };

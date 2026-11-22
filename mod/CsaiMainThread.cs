@@ -9,6 +9,7 @@ namespace CitiesSkylinesAI
     public class CsaiMainThread : MonoBehaviour
     {
         private const int AnswerLimitMs = 30000;
+        private const int CancelCleanupWaitMs = 2000;
 
         private static readonly Queue<IEnumerator> s_waiting = new Queue<IEnumerator>();
         private static CsaiMainThread s_instance;
@@ -26,16 +27,21 @@ namespace CitiesSkylinesAI
             s_instance = null;
         }
 
-        public static void RunOverFrames(IEnumerator routine)
+        public static void RunOverFrames(IEnumerator routine, int timeoutMs = AnswerLimitMs)
         {
             Exception error = null;
             ManualResetEvent done = new ManualResetEvent(false);
-            IEnumerator guarded = Guard(routine, failure => error = failure, () => done.Set());
+            bool[] cancelled = { false };
+            IEnumerator guarded = Guard(routine, cancelled, failure => error = failure, () => done.Set());
             lock (s_waiting)
                 s_waiting.Enqueue(guarded);
 
-            if (!done.WaitOne(AnswerLimitMs))
-                throw new TimeoutException($"the game's main thread did not answer within {AnswerLimitMs / 1000} s");
+            if (!done.WaitOne(timeoutMs))
+            {
+                cancelled[0] = true;
+                done.WaitOne(CancelCleanupWaitMs);
+                throw new TimeoutException($"the game's main thread did not answer within {timeoutMs / 1000} s");
+            }
             if (error != null)
                 throw error;
         }
@@ -49,25 +55,39 @@ namespace CitiesSkylinesAI
             }
         }
 
-        private static IEnumerator Guard(IEnumerator routine, Action<Exception> onError, Action onFinished)
+        private static IEnumerator Guard(IEnumerator routine, bool[] cancelled, Action<Exception> onError, Action onFinished)
         {
-            while (true)
+            try
             {
-                object step;
+                while (!cancelled[0])
+                {
+                    object step;
+                    try
+                    {
+                        if (!routine.MoveNext())
+                            break;
+                        step = routine.Current;
+                    }
+                    catch (Exception e)
+                    {
+                        onError(e);
+                        break;
+                    }
+                    yield return step;
+                }
+            }
+            finally
+            {
                 try
                 {
-                    if (!routine.MoveNext())
-                        break;
-                    step = routine.Current;
+                    (routine as IDisposable)?.Dispose();
                 }
                 catch (Exception e)
                 {
-                    onError(e);
-                    break;
+                    Debug.LogException(e);
                 }
-                yield return step;
+                onFinished();
             }
-            onFinished();
         }
     }
 }
