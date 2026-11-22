@@ -40,6 +40,7 @@ COMMAND_CATEGORIES = {
     "place_building": "building", "switch_building": "building", "empty_building": "building",
     "allow_intercity_trains": "building", "relocate_building": "building", "bulldoze": "building",
     "buy_tile": "building", "terraform": "building", "plant_trees": "building", "remove_trees": "building",
+    "set_tax": "building", "set_budget": "building", "loan": "building",
     "advance_time": "time",
     "look": "look", "map": "look",
     "stats": "check", "problems": "check", "info": "check", "electricity": "check",
@@ -407,6 +408,258 @@ def attach_workspace_image(
     return []
 
 
+ZONE_SHORT_NAMES = {
+    "Low Density Residential Zone": "Low Res",
+    "High Density Residential Zone": "High Res",
+    "Low Density Commercial Zone": "Low Com",
+    "High Density Commercial Zone": "High Com",
+    "Industrial Zone": "Industrial",
+    "Office Zone": "Office",
+    "unzoned": "Unzoned",
+}
+
+RE_BUILT_BUILDING = re.compile(r"^Built (.+?) as building \d+ .*?for ₡([\d,]+)", re.MULTILINE)
+RE_BUILT_NETWORK = re.compile(r"^Built (.+?)(?: \([^)]+\))? for ₡([\d,]+)\.", re.MULTILINE)
+RE_UPGRADED_NET = re.compile(r"^Upgraded .*? to ([^.\n]+?)(?: for ₡([\d,]+))?\.", re.MULTILINE)
+RE_BULLDOZED = re.compile(r"^Bulldozed (.+?) \((building|segment)\b", re.MULTILINE)
+RE_ZONED_CELLS = re.compile(r"^Changed (\d+) cells? from .+? to (.+?)\.", re.MULTILINE)
+RE_RAN_TIME = re.compile(r"^Ran from (\d{4}-\d\d-\d\d \d\d:\d\d) to (\d{4}-\d\d-\d\d \d\d:\d\d)", re.MULTILINE)
+RE_SET_TAX = re.compile(r"^Set (.+?) tax from \d+% to (\d+)%\.", re.MULTILINE)
+RE_SET_BUDGET = re.compile(r"^Set (.+?) budget from \d+% to (\d+)%\.", re.MULTILINE)
+RE_BOUGHT_TILE = re.compile(r"^Bought tile .*? for ₡([\d,]+)", re.MULTILINE)
+RE_DISTRICT_CREATED = re.compile(r"^(?:Created|Painted) .*?district '([^']+)'", re.MULTILINE)
+RE_DISTRICT_SPEC = re.compile(r"^Set .*?specialization .*? to ([^.\n]+)", re.MULTILINE)
+RE_POLICY_SET = re.compile(r"^(Enabled|Disabled) policy ([^.\n]+)", re.MULTILINE)
+RE_TRANSIT_LINE = re.compile(r"^(Created|Updated|Deleted) (\w+) line '([^']+)'", re.MULTILINE)
+RE_JUNCTION_CTRL = re.compile(r"^(?:Turned traffic lights|Added stop sign|Removed stop sign|Enabled Priority Road|Disabled Priority Road)", re.MULTILINE)
+RE_TREES = re.compile(r"^(Planted|Removed) (\d+) trees?", re.MULTILINE)
+RE_PREVIEW = re.compile(r"^Preview of ([^:(\n]+?)(?:\s+(?:at|from)\b|:|\s*\()", re.MULTILINE)
+RE_SAVED_PNG = re.compile(r"^Saved .*/([^/\s]+\.png)\b", re.MULTILINE)
+RE_LOOK_VIEW = re.compile(r"--view\s+([a-z0-9_-]+)")
+RE_ADVANCE_ARG = re.compile(r"\bcsai\s+advance_time\s+([\d.]+)")
+RE_NEW_ALERT = re.compile(r"^\s*new\s+.*?\((major|fatal)\):\s*(\d+)", re.MULTILINE)
+RE_CASHFLOW = re.compile(r"Cashflow:\s*([+-]?₡[\d,]+/week)")
+
+
+def _fmt_counts(counter: Counter, limit: int = 3) -> str:
+    parts = []
+    for name, count in counter.most_common(limit):
+        if count > 1 and not name.endswith("s"):
+            parts.append(f"{count} {name}s")
+        elif count > 1:
+            parts.append(f"{count} {name}")
+        else:
+            parts.append(name)
+    if len(counter) > limit:
+        parts.append(f"+{len(counter) - limit} more")
+    return ", ".join(parts)
+
+
+def _parse_money(text: str | None) -> int:
+    if not text:
+        return 0
+    try:
+        return int(text.replace(",", ""))
+    except ValueError:
+        return 0
+
+
+def summarize_command_step(step: dict) -> dict:
+    raw_cmds = "\n".join(step.get("commands") or [])
+    output = step.get("output") or ""
+    failed = bool(step.get("failed"))
+    city = step.get("city") or {}
+
+    # Detect all csai subcommands invoked in this shell step
+    subcmds = [m.group(1) for m in GAME_COMMAND.finditer(raw_cmds)]
+    unique_subcmds = list(dict.fromkeys(subcmds))
+
+    # Pending live command (no output yet)
+    if not output.strip() and not failed:
+        if "advance_time" in unique_subcmds:
+            m = RE_ADVANCE_ARG.search(raw_cmds)
+            days = m.group(1) if m else ""
+            return {"text": f"Advancing {days}d…" if days else "Advancing simulation…", "quiet": False, "pending": True}
+        if unique_subcmds:
+            label = ", ".join(unique_subcmds[:3]).replace("_", " ")
+            is_quiet = all(COMMAND_CATEGORIES.get(c) in ("check", "learn", "look") for c in unique_subcmds)
+            return {"text": f"Running {label}…", "quiet": is_quiet, "pending": True}
+        return {"text": "Running shell command…", "quiet": True, "pending": True}
+
+    beats: list[str] = []
+    total_cost = 0
+    meta_parts: list[str] = []
+
+    # 1. Buildings placed
+    buildings = Counter()
+    for name, cost in RE_BUILT_BUILDING.findall(output):
+        buildings[name.strip()] += 1
+        total_cost += _parse_money(cost)
+    if buildings:
+        beats.append(f"Placed {_fmt_counts(buildings)}")
+
+    # 2. Networks built (exclude lines already matched as buildings)
+    networks = Counter()
+    for line in output.splitlines():
+        if " as building " in line:
+            continue
+        m = RE_BUILT_NETWORK.match(line.strip())
+        if m:
+            networks[m.group(1).strip()] += 1
+            total_cost += _parse_money(m.group(2))
+    if networks:
+        beats.append(f"Built {_fmt_counts(networks)}")
+
+    # 3. Networks upgraded
+    upgrades = Counter()
+    for new_type, cost in RE_UPGRADED_NET.findall(output):
+        upgrades[new_type.strip()] += 1
+        total_cost += _parse_money(cost)
+    if upgrades:
+        beats.append(f"Upgraded to {_fmt_counts(upgrades, 2)}")
+
+    # 4. Zoned cells
+    zoned = Counter()
+    for cells_s, zone_name in RE_ZONED_CELLS.findall(output):
+        short = ZONE_SHORT_NAMES.get(zone_name.strip(), zone_name.strip())
+        zoned[short] += int(cells_s)
+    if zoned:
+        z_parts = [f"{cnt} {z}" for z, cnt in zoned.most_common(3)]
+        beats.append("Zoned " + ", ".join(z_parts))
+
+    # 5. Bulldozed
+    bulldozed = RE_BULLDOZED.findall(output)
+    if bulldozed:
+        if len(bulldozed) == 1:
+            beats.append(f"Bulldozed {bulldozed[0][0]}")
+        else:
+            beats.append(f"Bulldozed {len(bulldozed)} items")
+
+    # 6. Districts, specializations, policies
+    districts = list(dict.fromkeys(RE_DISTRICT_CREATED.findall(output)))
+    if districts:
+        beats.append("District " + ", ".join(districts[:2]))
+    specs = list(dict.fromkeys(RE_DISTRICT_SPEC.findall(output)))
+    if specs:
+        beats.append("Specialization " + ", ".join(specs[:2]))
+    policies = RE_POLICY_SET.findall(output)
+    if policies:
+        if len(policies) == 1:
+            beats.append(f"{policies[0][0]} policy {policies[0][1]}")
+        else:
+            beats.append(f"Updated {len(policies)} policies")
+
+    # 7. Transit lines
+    transit = RE_TRANSIT_LINE.findall(output)
+    if transit:
+        if len(transit) == 1:
+            verb, mode, name = transit[0]
+            beats.append(f"{verb} {mode} line {name}")
+        else:
+            beats.append(f"Updated {len(transit)} transit lines")
+
+    # 8. Map tiles
+    tile_costs = RE_BOUGHT_TILE.findall(output)
+    if tile_costs:
+        for c in tile_costs:
+            total_cost += _parse_money(c)
+        beats.append(f"Bought {len(tile_costs)} map tile" + ("s" if len(tile_costs) > 1 else ""))
+
+    # 9. Taxes & budgets
+    taxes = RE_SET_TAX.findall(output)
+    if taxes:
+        rates = {r for _, r in taxes}
+        if len(rates) == 1 and len(taxes) > 1:
+            beats.append(f"Set taxes to {next(iter(rates))}%")
+        elif len(taxes) == 1:
+            beats.append(f"Set {taxes[0][0]} tax to {taxes[0][1]}%")
+        else:
+            beats.append(f"Adjusted {len(taxes)} tax rates")
+
+    budgets = RE_SET_BUDGET.findall(output)
+    if budgets:
+        if len(budgets) <= 2:
+            beats.append("Budget " + ", ".join(f"{svc} {pct}%" for svc, pct in budgets))
+        else:
+            beats.append(f"Adjusted {len(budgets)} service budgets")
+
+    # 10. Junctions & trees
+    j_ops = RE_JUNCTION_CTRL.findall(output)
+    if j_ops:
+        beats.append(f"Adjusted {len(j_ops)} junction signal" + ("s" if len(j_ops) > 1 else ""))
+    trees = RE_TREES.findall(output)
+    if trees:
+        planted = sum(int(n) for verb, n in trees if verb == "Planted")
+        removed = sum(int(n) for verb, n in trees if verb == "Removed")
+        if planted:
+            beats.append(f"Planted {planted} trees")
+        if removed:
+            beats.append(f"Removed {removed} trees")
+
+    # 11. Time advance
+    ran_matches = RE_RAN_TIME.findall(output)
+    if ran_matches:
+        start_s, end_s = ran_matches[0][0], ran_matches[-1][1]
+        try:
+            d0 = datetime.strptime(start_s, "%Y-%m-%d %H:%M")
+            d1 = datetime.strptime(end_s, "%Y-%m-%d %H:%M")
+            days = max(1, round((d1 - d0).total_seconds() / 86400.0))
+            beats.append(f"Advanced {days}d → {end_s.split(' ')[0]}")
+        except ValueError:
+            beats.append(f"Advanced time → {end_s.split(' ')[0]}")
+        if city.get("population"):
+            meta_parts.append(f"Pop {city['population']}")
+        cf_m = RE_CASHFLOW.findall(output)
+        if cf_m:
+            meta_parts.append(cf_m[-1].replace("/week", "/wk"))
+
+    # Alerts from new major/fatal problems
+    alerts: list[str] = []
+    fatal_n = sum(int(n) for sev, n in RE_NEW_ALERT.findall(output) if sev == "fatal")
+    major_n = sum(int(n) for sev, n in RE_NEW_ALERT.findall(output) if sev == "major")
+    if fatal_n:
+        alerts.append(f"{fatal_n} fatal")
+    if major_n:
+        alerts.append(f"{major_n} major")
+
+    quiet = False
+    if not beats:
+        quiet = True
+        previews = Counter(RE_PREVIEW.findall(output))
+        views = [v for v in RE_LOOK_VIEW.findall(raw_cmds) if v != "plain"]
+        pngs = RE_SAVED_PNG.findall(output)
+        if previews:
+            beats.append(f"Previewed {_fmt_counts(previews, 2)}")
+        elif views:
+            beats.append("Viewed " + ", ".join(dict.fromkeys(v.replace("_", " ") for v in views[:3])))
+        elif pngs:
+            beats.append("Captured " + ", ".join(pngs[:2]))
+        elif unique_subcmds:
+            asks_help = "--help" in raw_cmds or " -h" in raw_cmds
+            if asks_help and len(unique_subcmds) <= 2:
+                beats.append("Read manual (" + ", ".join(unique_subcmds).replace("_", " ") + ")")
+            else:
+                nice = [c.replace("_", " ") for c in unique_subcmds[:4]]
+                suffix = f" +{len(unique_subcmds) - 4}" if len(unique_subcmds) > 4 else ""
+                beats.append("Checked " + ", ".join(nice) + suffix)
+        else:
+            first_cmd = (step.get("commands") or ["shell"])[0].splitlines()[0].strip()
+            beats.append(first_cmd[:72] + ("…" if len(first_cmd) > 72 else ""))
+
+    result: dict = {
+        "text": " · ".join(beats[:4]) + (f" (+{len(beats) - 4} more)" if len(beats) > 4 else ""),
+        "quiet": quiet,
+        "pending": False,
+    }
+    if total_cost > 0:
+        result["cost"] = f"₡{total_cost:,}"
+    if meta_parts:
+        result["meta"] = " · ".join(meta_parts)
+    if alerts:
+        result["alerts"] = alerts
+    return result
+
+
 def follow_city(run: dict, task: str) -> None:
     city, steps = {}, []
     read_city_facts(task, city)
@@ -414,6 +667,8 @@ def follow_city(run: dict, task: str) -> None:
         output = step.get("output") or ""
         read_city_facts(output, city)
         step["city"] = dict(city)
+        if step["kind"] == "command":
+            step["summary"] = summarize_command_step(step)
         steps.append(step)
         for name, reward in MILESTONE.findall(output):
             steps.append({"kind": "milestone", "at": step["at"], "name": name, "reward": reward, "city": dict(city)})
