@@ -127,7 +127,7 @@ namespace CitiesSkylinesAI
                 using (FrameTarget target = new FrameTarget(camera, pixels))
                 {
                     yield return new WaitForEndOfFrame();
-                    File.WriteAllBytes(path, target.ReadPng());
+                    WriteBytesAtomic(path, target.ReadPng());
                 }
             }
             finally
@@ -169,6 +169,35 @@ namespace CitiesSkylinesAI
             camera.farClipPlane = distance + FarClipBeyondTarget;
             float heightAboveTarget = distance * Mathf.Sin(view.Tilt * Mathf.Deg2Rad);
             Singleton<RenderManager>.instance.CameraHeight = Mathf.Max(heightAboveTarget, distance * LowestLodHeightPerMetreOfDistance);
+        }
+
+        internal static void WriteBytesAtomic(string path, byte[] bytes)
+        {
+            string dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir))
+                Directory.CreateDirectory(dir);
+            string tmp = path + ".tmp." + Guid.NewGuid().ToString("N");
+            try
+            {
+                using (FileStream stream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    stream.Write(bytes, 0, bytes.Length);
+                    stream.Flush();
+                }
+                if (File.Exists(path))
+                    File.Delete(path);
+                File.Move(tmp, path);
+            }
+            catch
+            {
+                try
+                {
+                    if (File.Exists(tmp))
+                        File.Delete(tmp);
+                }
+                catch { }
+                throw;
+            }
         }
     }
 

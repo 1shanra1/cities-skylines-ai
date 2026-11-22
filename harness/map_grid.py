@@ -1,7 +1,44 @@
 from dataclasses import dataclass
+import io
+import os
 from pathlib import Path
+import time
 
 from PIL import Image, ImageDraw, ImageFont
+
+IMAGE_OPEN_RETRY_DELAYS = (0.04, 0.08, 0.12, 0.2, 0.3, 0.4)
+
+
+def open_image_ready(image_path: Path, mode: str) -> Image.Image:
+    """Open and fully decode an image, retrying briefly across virtiofs host-write lag."""
+    last_error: Exception | None = None
+    for attempt in range(len(IMAGE_OPEN_RETRY_DELAYS) + 1):
+        try:
+            raw = image_path.read_bytes()
+            if not raw:
+                raise OSError("image file is empty")
+            with Image.open(io.BytesIO(raw)) as img:
+                return img.convert(mode)
+        except (OSError, EOFError, SyntaxError) as error:
+            last_error = error
+            if attempt < len(IMAGE_OPEN_RETRY_DELAYS):
+                time.sleep(IMAGE_OPEN_RETRY_DELAYS[attempt])
+    assert last_error is not None
+    raise last_error
+
+
+def save_image_atomic(image: Image.Image, image_path: Path) -> None:
+    tmp_path = image_path.with_name(f".{image_path.name}.tmp.{os.getpid()}")
+    fmt = "PNG" if image_path.suffix.lower() == ".png" else None
+    try:
+        image.save(tmp_path, format=fmt)
+        os.replace(tmp_path, image_path)
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
 
 NICE_SPACINGS_METRES = (25, 50, 100, 250, 500, 1000, 2000)
 MOST_LINES_ACROSS = 10
@@ -92,7 +129,7 @@ class Overlay:
     def __init__(self, image_path: Path, area: GroundArea):
         self.image_path = image_path
         self.area = area
-        self.base = Image.open(image_path).convert("RGBA")
+        self.base = open_image_ready(image_path, "RGBA")
         self.pixels = self.base.width
         self.layer = Image.new("RGBA", self.base.size, (0, 0, 0, 0))
         self.pen = ImageDraw.Draw(self.layer)
@@ -148,7 +185,7 @@ class Overlay:
         self.pen.text((at[0] + shift_x, at[1] + shift_y), text, font=self.font, anchor=anchor, fill=LABEL_TEXT)
 
     def save(self) -> None:
-        Image.alpha_composite(self.base, self.layer).convert("RGB").save(self.image_path)
+        save_image_atomic(Image.alpha_composite(self.base, self.layer).convert("RGB"), self.image_path)
 
 
 def draw_grid(image_path: Path, area: GroundArea) -> int:
@@ -189,7 +226,7 @@ LegendEntry = LegendSwatch | LegendGradient
 
 
 def append_legend(image_path: Path, entries: list[LegendEntry], title: str = "") -> tuple[int, int]:
-    picture = Image.open(image_path).convert("RGB")
+    picture = open_image_ready(image_path, "RGB")
     if not entries and not title:
         return picture.size
     font = ImageFont.load_default(size=max(12, round(picture.width * TEXT_SIZE_PER_PIXEL)))
@@ -215,7 +252,7 @@ def append_legend(image_path: Path, entries: list[LegendEntry], title: str = "")
     combined = Image.new("RGB", (picture.width, picture.height + strip.height))
     combined.paste(picture, (0, 0))
     combined.paste(strip, (0, picture.height))
-    combined.save(image_path)
+    save_image_atomic(combined, image_path)
     return combined.size
 
 

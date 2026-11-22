@@ -373,7 +373,7 @@ namespace CitiesSkylinesAI
                         Directory.CreateDirectory(dir);
                     bool isJpg = path.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)
                         || path.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase);
-                    File.WriteAllBytes(path, isJpg ? target.ReadJpg(jpgQuality) : target.ReadPng());
+                    CsaiScreenshot.WriteBytesAtomic(path, isJpg ? target.ReadJpg(jpgQuality) : target.ReadPng());
                 }
             }
             finally
@@ -454,7 +454,7 @@ namespace CitiesSkylinesAI
                         CsaiScreenshot.Hold(camera, pose);
                         yield return new WaitForEndOfFrame();
                         string framePath = Path.Combine(framesDir, $"frame_{frame:D5}.jpg");
-                        File.WriteAllBytes(framePath, target.ReadJpg(95));
+                        CsaiScreenshot.WriteBytesAtomic(framePath, target.ReadJpg(95));
                     }
                 }
             }
