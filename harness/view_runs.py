@@ -198,6 +198,7 @@ def read_agy_transcript(events: list[dict], run: dict, folder: Path) -> None:
     workspace, elapsed_total, session_elapsed, last_at = "", 0.0, 0.0, 0
     total_duration = 0.0
     has_duration = False
+    session_num = 1
     seen_convs: set[str] = set()
     report = None
     counted_steps, text_buffers, tool_steps = set(), {}, {}
@@ -220,12 +221,13 @@ def read_agy_transcript(events: list[dict], run: dict, folder: Path) -> None:
             flush_agy_session(report)
             report = None
             session_elapsed = 0.0
+            session_num = int(event.get("session") or (session_num + 1))
             counted_steps.clear()
             tool_steps.clear()
             run["steps"].append({
                 "kind": "session",
                 "at": last_at,
-                "session": event.get("session", 2),
+                "session": session_num,
                 "fresh_context": bool(event.get("fresh_context")),
                 "timestamp": event.get("timestamp", ""),
             })
@@ -277,13 +279,23 @@ def read_agy_transcript(events: list[dict], run: dict, folder: Path) -> None:
                     run["steps"].append(existing)
                 prior_images = existing.get("images") or []
                 existing.clear()
-                existing.update(agy_tool_step(update, workspace, folder, run, at, done, prior_images))
+                existing.update(
+                    agy_tool_step(update, workspace, folder, run, at, done, prior_images, session_num, step_index)
+                )
 
     flush_agy_session(report)
 
 
 def agy_tool_step(
-    update: dict, workspace: str, folder: Path, run: dict, at: int, done: bool, prior_images: list[str]
+    update: dict,
+    workspace: str,
+    folder: Path,
+    run: dict,
+    at: int,
+    done: bool,
+    prior_images: list[str],
+    session_num: int,
+    step_index: int,
 ) -> dict:
     tool_name = update["tool_name"]
     info = update.get("tool_info") or {}
@@ -303,7 +315,7 @@ def agy_tool_step(
         rel_name = workspace_relative(raw_path, workspace, folder, run["id"])
         images = list(prior_images)
         if action == "Read" and not images and done:
-            images = attach_workspace_image(rel_name, raw_path, workspace, folder, run)
+            images = attach_workspace_image(rel_name, raw_path, workspace, folder, run, session_num, step_index)
         return {
             "kind": "file", "action": action, "name": rel_name,
             "is_note_file": is_note_path(rel_name),
@@ -347,14 +359,25 @@ def workspace_relative(raw_path: str, workspace: str, folder: Path, run_id: str)
     return raw_path
 
 
-def attach_workspace_image(rel_name: str, raw_path: str, workspace: str, folder: Path, run: dict) -> list[str]:
+def attach_workspace_image(
+    rel_name: str,
+    raw_path: str,
+    workspace: str,
+    folder: Path,
+    run: dict,
+    session_num: int | None = None,
+    step_index: int | None = None,
+) -> list[str]:
     suffix = Path(rel_name or raw_path).suffix.lower()
     if suffix not in IMAGE_TYPES:
         return []
-    candidates = [
+    candidates = []
+    if session_num is not None and step_index is not None:
+        candidates.append(folder / "viewed-images" / f"s{session_num}-step-{step_index}{suffix}")
+    candidates.extend([
         folder / "workspace" / rel_name,
         LIVE_RUNS / run["id"] / "workspace" / rel_name,
-    ]
+    ])
     if raw_path:
         path = Path(raw_path)
         if not path.is_absolute() and workspace:

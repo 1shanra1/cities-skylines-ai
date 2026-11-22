@@ -349,8 +349,7 @@ def run_agent(
                     if number == 0 and stop_if_exposed(agent, line, process, container_name):
                         exit_code = 1
                         return exit_code
-                    capture_session_id(agent, line, folders.logs, details)
-                    show_progress(agent, line)
+                    handle_stream_event(agent, line, folders, details, session_index)
                 exit_code = process.wait()
                 return exit_code
             except KeyboardInterrupt:
@@ -362,14 +361,54 @@ def run_agent(
                 record_session_end(folders.logs, details, exit_code)
 
 
-def capture_session_id(agent: AgentCli, line: str, run_folder: Path, details: dict) -> None:
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
+
+
+def handle_stream_event(
+    agent: AgentCli, line: str, folders: RunFolders, details: dict, session_index: int
+) -> None:
     try:
         event = json.loads(line)
     except json.JSONDecodeError:
         return
-    if isinstance(event, dict):
-        if sid := agent.session_id(event):
-            update_session_id(run_folder, details, sid)
+    if not isinstance(event, dict):
+        return
+    if sid := agent.session_id(event):
+        update_session_id(folders.logs, details, sid)
+    snapshot_viewed_image(event, folders, session_index)
+    for output in agent.progress_lines(event):
+        print(output)
+
+
+def snapshot_viewed_image(event: dict, folders: RunFolders, session_index: int) -> None:
+    if event.get("event") != "step_update":
+        return
+    update = event.get("step_update")
+    if not isinstance(update, dict):
+        return
+    if update.get("step_type") != "tool" or update.get("tool_name") != "read_file":
+        return
+    step_index = update.get("step_index")
+    params = (update.get("tool_info") or {}).get("parameters") or {}
+    raw_path = params.get("Path")
+    if step_index is None or not isinstance(raw_path, str) or not raw_path:
+        return
+    suffix = Path(raw_path).suffix.lower()
+    if suffix not in IMAGE_EXTENSIONS:
+        return
+    dest = folders.logs / "viewed-images" / f"s{session_index}-step-{step_index}{suffix}"
+    if dest.exists():
+        return
+    src = Path(raw_path)
+    if not src.is_absolute():
+        src = folders.workspace / src
+    if not src.is_file():
+        return
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dest)
+    except OSError:
+        pass
 
 
 def stop_if_exposed(agent: AgentCli, first_line: str, process: subprocess.Popen, container_name: str) -> bool:
@@ -400,16 +439,6 @@ def record_bailout_if_offered(folders: RunFolders) -> None:
     details["bailout"] = bailout
     save_run_details(folders.logs, details)
     print(f"Run ended: the game offered a bailout on {bailout['date']}.", flush=True)
-
-
-def show_progress(agent: AgentCli, line: str) -> None:
-    try:
-        event = json.loads(line)
-    except json.JSONDecodeError:
-        return
-    if isinstance(event, dict):
-        for output in agent.progress_lines(event):
-            print(output)
 
 
 def parse_arguments() -> argparse.Namespace:
