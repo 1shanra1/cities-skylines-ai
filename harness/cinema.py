@@ -24,8 +24,8 @@ EVOLUTION_ROTATION = 35.0
 EVOLUTION_MIN_DAYS = 14.0
 EVOLUTION_JPG_QUALITY = 90
 
-WALKTHROUGH_WIDTH_PX = 1280
-WALKTHROUGH_HEIGHT_PX = 720
+WALKTHROUGH_WIDTH_PX = 1920
+WALKTHROUGH_HEIGHT_PX = 1080
 WALKTHROUGH_FPS = 30
 WALKTHROUGH_DURATION_SECONDS = 14.0
 
@@ -385,7 +385,7 @@ def record_walkthrough(
             ffmpeg, "-y",
             "-framerate", str(fps),
             "-i", str(Path(frames_dir) / "frame_%05d.jpg"),
-            "-c:v", "libx264", "-preset", "medium", "-crf", "24",
+            "-c:v", "libx264", "-preset", "slow", "-crf", "18",
             "-pix_fmt", "yuv420p",
             "-movflags", "+faststart",
             str(tmp_mp4),
@@ -417,8 +417,8 @@ def main() -> int:
     walk.add_argument("--duration", type=float, default=WALKTHROUGH_DURATION_SECONDS, help="video length in seconds (default 14)")
     walk.add_argument("--fps", type=int, default=WALKTHROUGH_FPS, help="frames per second (default 30)")
     walk.add_argument("--paused", action="store_true", help="keep the city paused instead of filming live 1x traffic")
-    walk.add_argument("--width", type=int, default=WALKTHROUGH_WIDTH_PX, help="video width in pixels (default 1280)")
-    walk.add_argument("--height", type=int, default=WALKTHROUGH_HEIGHT_PX, help="video height in pixels (default 720)")
+    walk.add_argument("--width", type=int, default=WALKTHROUGH_WIDTH_PX, help="video width in pixels (default 1920)")
+    walk.add_argument("--height", type=int, default=WALKTHROUGH_HEIGHT_PX, help="video height in pixels (default 1080)")
 
     shot = sub.add_parser("shot", help="take one neutral 16:9 3D isometric snapshot of the loaded city")
     shot.add_argument("--out", type=Path, required=True, help="output JPG or PNG path")

@@ -413,7 +413,7 @@ namespace CitiesSkylinesAI
                         CsaiScreenshot.Hold(camera, pose);
                         yield return new WaitForEndOfFrame();
                         string framePath = Path.Combine(framesDir, $"frame_{frame:D5}.jpg");
-                        File.WriteAllBytes(framePath, target.ReadJpg(88));
+                        File.WriteAllBytes(framePath, target.ReadJpg(95));
                     }
                 }
             }
