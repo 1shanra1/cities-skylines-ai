@@ -87,7 +87,10 @@ class ClaudeCode:
         return [] if run.max_turns is None else ["--max-turns", str(run.max_turns)]
 
     def environment(self) -> dict[str, str]:
-        return {"CLAUDE_CONFIG_DIR": str(self.container_config_path)} | self.account_sync_off
+        return {
+            "CLAUDE_CONFIG_DIR": str(self.container_config_path),
+            "BASH_DEFAULT_TIMEOUT_MS": "600000",
+        } | self.account_sync_off
 
     def login_command(self) -> list[str]:
         return ["claude", "auth", "login"]

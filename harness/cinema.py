@@ -105,7 +105,7 @@ def stamp_evolution_hud(
         box_w = tw + pad_x * 2
         box_h = th + pad_y * 2
         x0 = margin
-        y0 = rgba.height - margin - box_h
+        y0 = margin
 
         draw.rounded_rectangle([x0, y0, x0 + box_w, y0 + box_h], radius=12, fill=(14, 18, 24, 195))
         draw.text((x0 + pad_x - bbox[0], y0 + pad_y - bbox[1]), label, font=font, fill=(242, 244, 248, 255))
@@ -115,7 +115,7 @@ def stamp_evolution_hud(
             mb = draw.textbbox((0, 0), m_text, font=badge_font)
             mw, mh = mb[2] - mb[0], mb[3] - mb[1]
             mx0 = x0
-            my0 = y0 - mh - pad_y * 2 - 8
+            my0 = y0 + box_h + 8
             draw.rounded_rectangle([mx0, my0, mx0 + mw + pad_x * 2, my0 + mh + pad_y * 2], radius=10, fill=(224, 152, 28, 230))
             draw.text((mx0 + pad_x - mb[0], my0 + pad_y - mb[1]), m_text, font=badge_font, fill=(20, 16, 8, 255))
 
@@ -123,16 +123,27 @@ def stamp_evolution_hud(
         combined.save(image_path, quality=EVOLUTION_JPG_QUALITY)
 
 
-def evolution_camera_view(bounds: dict) -> tuple[float, float, float, float, float]:
-    cx = (bounds["owned_min_x"] + bounds["owned_max_x"]) * 0.5
-    cz = (bounds["owned_min_z"] + bounds["owned_max_z"]) * 0.5
-    span = max(
-        bounds["owned_max_x"] - bounds["owned_min_x"],
-        bounds["owned_max_z"] - bounds["owned_min_z"],
-        1920.0,
-    )
+def evolution_camera_view(
+    bounds: dict,
+    prior_box: list[float] | None = None,
+) -> tuple[float, float, float, float, float, list[float]]:
+    """Frame the starting tile and expand monotonically only as actual buildings grow outside it."""
+    min_x, max_x, min_z, max_z = prior_box if prior_box and len(prior_box) == 4 else [-960.0, 960.0, -960.0, 960.0]
+    if int(bounds.get("built_count") or 0) > 0:
+        pad = 240.0
+        bmin_x = max(float(bounds["owned_min_x"]), float(bounds["built_min_x"]) - pad)
+        bmax_x = min(float(bounds["owned_max_x"]), float(bounds["built_max_x"]) + pad)
+        bmin_z = max(float(bounds["owned_min_z"]), float(bounds["built_min_z"]) - pad)
+        bmax_z = min(float(bounds["owned_max_z"]), float(bounds["built_max_z"]) + pad)
+        min_x = min(min_x, bmin_x)
+        max_x = max(max_x, bmax_x)
+        min_z = min(min_z, bmin_z)
+        max_z = max(max_z, bmax_z)
+    cx = (min_x + max_x) * 0.5
+    cz = (min_z + max_z) * 0.5
+    span = max(max_x - min_x, max_z - min_z, 1920.0)
     width = span * 1.06
-    return cx, cz, width, EVOLUTION_ROTATION, EVOLUTION_TILT
+    return cx, cz, width, EVOLUTION_ROTATION, EVOLUTION_TILT, [min_x, max_x, min_z, max_z]
 
 
 def parse_game_date(date_str: str) -> datetime | None:
@@ -192,7 +203,7 @@ class EvolutionRecorder:
             self.frames_dir.mkdir(parents=True, exist_ok=True)
             index = len(self._manifest["frames"])
             frame_path = self.frames_dir / f"frame_{index:04d}.jpg"
-            cx, cz, width, rot, tilt = evolution_camera_view(bounds)
+            cx, cz, width, rot, tilt, camera_box = evolution_camera_view(bounds, self._manifest.get("camera_box"))
             try:
                 send_mod(
                     "cinema_shot",
@@ -220,6 +231,7 @@ class EvolutionRecorder:
 
             self._manifest["last_date"] = now_date_str
             self._manifest["last_owned_tiles"] = owned_tiles
+            self._manifest["camera_box"] = camera_box
             self._manifest["frames"].append({
                 "file": frame_path.name,
                 "date": now_date_str,
@@ -432,7 +444,7 @@ def main() -> int:
             print(f"Saved walkthrough video: {out} ({size_mb:.1f} MB)")
         elif args.command == "shot":
             bounds = send_mod("city_bounds", timeout=15)
-            cx, cz, w, rot, tilt = evolution_camera_view(bounds)
+            cx, cz, w, rot, tilt, _ = evolution_camera_view(bounds)
             out = args.out.resolve()
             send_mod("cinema_shot", f"{cx:.1f}", f"{cz:.1f}", f"{w:.1f}", f"{rot:.1f}", f"{tilt:.1f}", args.width, args.height, str(out), EVOLUTION_JPG_QUALITY, timeout=30)
             print(f"Saved neutral shot: {out}")
