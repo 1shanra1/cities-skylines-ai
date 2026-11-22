@@ -21,6 +21,8 @@ def format_inspect(answer: dict) -> str:
         return format_junction(answer)
     if kind == "transit_line":
         return format_transit_line(answer)
+    if kind == "district":
+        return format_district(answer)
     raise ValueError(f"unsupported inspect kind '{kind}'")
 
 
@@ -34,6 +36,8 @@ def format_service_building(answer: dict) -> str:
         lines.append(f"Position: {position} on {answer['street']}")
     else:
         lines.append(f"Position: {position}")
+    if answer.get("district_id"):
+        lines.append(f"District: {answer['district_name']} (district {answer['district_id']})")
     if answer["description"]:
         lines.append(f"Description: {answer['description']}")
     if answer["status"]:
@@ -101,6 +105,8 @@ def format_zoned_building(answer: dict) -> str:
         lines.append(f"Position: {position} on {answer['street']}")
     else:
         lines.append(f"Position: {position}")
+    if answer.get("district_id"):
+        lines.append(f"District: {answer['district_name']} (district {answer['district_id']})")
     if answer["status"]:
         lines.append(f"Status: {answer['status']}")
 
@@ -174,6 +180,8 @@ def format_segment(answer: dict) -> str:
     lines.append(f"Type: {answer['network_type']}")
     position = f"({answer['x']:.1f}, {answer['z']:.1f})"
     lines.append(f"Position: {position} (outside owned area)" if answer["out_of_area"] else f"Position: {position}")
+    if answer.get("district_id"):
+        lines.append(f"District: {answer['district_name']} (district {answer['district_id']})")
     start_elev = answer.get("start_elevation", 0)
     end_elev = answer.get("end_elevation", 0)
     has_height = start_elev != 0 or end_elev != 0
@@ -310,4 +318,75 @@ def format_transit_line(answer: dict) -> str:
             lines.append(f"  {idx}: ({x}, {z}){height}{loc} — {wait_str} {hop_str}")
 
     lines += ["", *format_problem_lines(answer["problems"])]
+    return "\n".join(lines)
+
+
+def format_district(answer: dict) -> str:
+    lines = [f"{answer['name']} (district {answer['id']})"]
+    lines.append(
+        f"Area: {answer['area_ha']:.2f} ha ({answer['area_m2']:,.0f} m²) at centre ({answer['centre_x']:.1f}, {answer['centre_z']:.1f})"
+    )
+    lines.append(
+        f"Bounds: x {answer['min_x']:.0f} to {answer['max_x']:.0f}, z {answer['min_z']:.0f} to {answer['max_z']:.0f}"
+    )
+    spec = answer.get("specialization") or "none (Generic Industry)"
+    lines.append(f"Industrial specialization: {spec}")
+
+    policies = answer.get("policies") or []
+    if policies:
+        by_cat: dict[str, list[str]] = {}
+        for row in policies:
+            category, pname = row.split(FIELD_SEPARATOR, 1)
+            by_cat.setdefault(category, []).append(pname)
+        lines += ["", f"Policies ({len(policies)}):"]
+        for category, names in by_cat.items():
+            lines.append(f"  {category}: {', '.join(names)}")
+    else:
+        lines += ["", "Policies: none"]
+
+    if answer.get("stats_pending"):
+        lines += [
+            "",
+            "Stats: pending (newly painted district — stats will populate after advancing game time).",
+        ]
+        return "\n".join(lines)
+
+    delta = answer["population_delta"]
+    delta_str = f"+{delta:,}" if delta > 0 else f"{delta:,}"
+    ages = ", ".join(
+        f"{count:,} {singular if count == 1 else plural}"
+        for count, (singular, plural) in zip(answer["age_counts"], AGE_LABELS)
+    )
+    edu_rates = answer["education_rates"]
+    edu_str = (
+        f"Elementary {edu_rates[0]}%, High School {edu_rates[1]}%, University {edu_rates[2]}%"
+        if len(edu_rates) >= 3
+        else ""
+    )
+    lines += [
+        "",
+        "Stats:",
+        f"  Population: {answer['population']:,} ({delta_str}/week)",
+        f"  Households: {answer['households']:,} / {answer['household_capacity']:,}",
+        f"  Happiness: {answer['happiness']}%",
+        f"  Age: {ages}",
+        f"  Jobs: {answer['workers']:,} / {answer['workplaces']:,} workers (unemployment {answer['unemployment_pct']}%)",
+    ]
+    if edu_str:
+        lines.append(f"  Education: {edu_str}")
+    lines.append(f"  Tourists: {answer['tourists_weekly']:,}/week")
+    lines.append(f"  Land value: ₡{answer['land_value']:,}/m²")
+    lines.append(f"  Ground pollution: {answer['ground_pollution_pct']}%")
+    lines.append(f"  Crime rate: {answer['crime_rate_pct']}%")
+
+    level_items = [
+        ("Residential", answer.get("avg_level_res", 0.0)),
+        ("Commercial", answer.get("avg_level_com", 0.0)),
+        ("Industrial", answer.get("avg_level_ind", 0.0)),
+        ("Office", answer.get("avg_level_off", 0.0)),
+    ]
+    active_levels = [f"{label} {lvl:.1f}" for label, lvl in level_items if lvl > 0]
+    if active_levels:
+        lines.append(f"  Average building levels: {', '.join(active_levels)}")
+
     return "\n".join(lines)

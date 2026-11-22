@@ -108,6 +108,14 @@ namespace CitiesSkylinesAI
                     yield return new WaitForEndOfFrame();
                     frame++;
                 }
+                if (Singleton<DistrictManager>.exists
+                    && Singleton<DistrictManager>.instance.NamesVisible
+                    && Singleton<DistrictManager>.instance.m_districtCount > 0)
+                {
+                    // Re-bake district name meshes after pass 1 has populated Unity's dynamic font atlas,
+                    // avoiding a vanilla bug where atlas repacking leaves earlier districts with stale UVs.
+                    Singleton<DistrictManager>.instance.NamesModified();
+                }
                 for (int extra = 0; extra < ExtraFramesAfterInfoMode; extra++)
                 {
                     Hold(camera, view);

@@ -79,6 +79,9 @@ namespace CitiesSkylinesAI
             if (secondNodeId != firstNodeId)
                 AddJunctionProblems(problems, secondNodeId);
 
+            byte districtId = Singleton<DistrictManager>.instance.GetDistrict(segment.m_middlePosition);
+            string districtName = districtId != 0 ? Singleton<DistrictManager>.instance.GetDistrictName(districtId) ?? "" : "";
+
             return CsaiJson.Ok(
                 "found", true,
                 "kind", "segment",
@@ -87,6 +90,8 @@ namespace CitiesSkylinesAI
                 "network_type", networkType,
                 "x", (double)segment.m_middlePosition.x,
                 "z", (double)segment.m_middlePosition.z,
+                "district_id", (int)districtId,
+                "district_name", districtName,
                 "out_of_area", outOfArea,
                 "level", level,
                 "start_elevation", CsaiNetworkLookup.ElevationOf(firstNode),
@@ -174,6 +179,8 @@ namespace CitiesSkylinesAI
             string levelUpHint = CleanText(ai.GetLevelUpInfo(id, ref data, out float levelProgress));
             int levelProgressPct = Mathf.Clamp(Mathf.RoundToInt(levelProgress * 100f), 0, 100);
             string happiness = (abandoned || collapsed) ? "" : HappinessLabel(Citizen.GetHappinessLevel(data.m_happiness));
+            byte districtId = Singleton<DistrictManager>.instance.GetDistrict(data.m_position);
+            string districtName = districtId != 0 ? Singleton<DistrictManager>.instance.GetDistrictName(districtId) ?? "" : "";
 
             bool isResidential = zone == ItemClass.Zone.ResidentialLow || zone == ItemClass.Zone.ResidentialHigh;
             if (isResidential)
@@ -190,6 +197,8 @@ namespace CitiesSkylinesAI
                     "is_residential", true,
                     "x", (double)data.m_position.x,
                     "z", (double)data.m_position.z,
+                    "district_id", (int)districtId,
+                    "district_name", districtName,
                     "street", street,
                     "status", status,
                     "abandoned", abandoned,
@@ -222,6 +231,8 @@ namespace CitiesSkylinesAI
                 "is_residential", false,
                 "x", (double)data.m_position.x,
                 "z", (double)data.m_position.z,
+                "district_id", (int)districtId,
+                "district_name", districtName,
                 "street", street,
                 "status", status,
                 "abandoned", abandoned,
@@ -421,6 +432,8 @@ namespace CitiesSkylinesAI
             if (isPlayerBuilding && !collapsed && !onFire && !canBeRelocated && !string.IsNullOrEmpty(relocateTooltipKey))
                 relocateReason = Locale.Exists(relocateTooltipKey) ? CleanText(Locale.Get(relocateTooltipKey)) : relocateTooltipKey;
             int relocateCostCents = isPlayerBuilding ? ai.GetRelocationCost() : 0;
+            byte districtId = Singleton<DistrictManager>.instance.GetDistrict(data.m_position);
+            string districtName = districtId != 0 ? Singleton<DistrictManager>.instance.GetDistrictName(districtId) ?? "" : "";
 
             return CsaiJson.Ok(
                 "found", true,
@@ -431,6 +444,8 @@ namespace CitiesSkylinesAI
                 "service", service,
                 "x", (double)data.m_position.x,
                 "z", (double)data.m_position.z,
+                "district_id", (int)districtId,
+                "district_name", districtName,
                 "street", street,
                 "description", description,
                 "status", status,

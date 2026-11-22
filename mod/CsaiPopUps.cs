@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using ColossalFramework;
+using ColossalFramework.Globalization;
 
 namespace CitiesSkylinesAI
 {
@@ -77,6 +78,18 @@ namespace CitiesSkylinesAI
             foreach (PositionData<UnlockManager.Feature> feature in GeneralFeatures)
                 if (properties.m_FeatureMilestones[(int)feature.enumValue] == milestone && IsShownGeneralFeature(feature.enumValue))
                     names.Add(feature.GetLocalizedName());
+            if (properties.m_FeatureMilestones != null
+                && (int)UnlockManager.Feature.IndustrySpecializations < properties.m_FeatureMilestones.Length
+                && properties.m_FeatureMilestones[(int)UnlockManager.Feature.IndustrySpecializations] == milestone)
+            {
+                string label = Locale.Exists("FEATURES", "IndustrySpecializations")
+                    ? Locale.Get("FEATURES", "IndustrySpecializations")
+                    : Locale.Exists("DISTRICT_CATEGORY", "DistrictSpecializationIndustrial")
+                        ? Locale.Get("DISTRICT_CATEGORY", "DistrictSpecializationIndustrial")
+                        : "Industrial Specialization";
+                if (!names.Contains(label))
+                    names.Add(label);
+            }
             foreach (PositionData<DistrictPolicies.Types> type in PolicyTypes)
                 if (Singleton<DistrictManager>.instance.IsAnyPolicyLoaded(type.enumValue) && properties.m_PolicyTypeMilestones[(int)type.enumValue] == milestone)
                     names.Add(type.GetLocalizedName());

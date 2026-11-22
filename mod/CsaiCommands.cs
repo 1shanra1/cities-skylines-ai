@@ -882,6 +882,60 @@ namespace CitiesSkylinesAI
             return CsaiSimulationThread.Run(() => CsaiBuildingActions.AllowIntercityTrainsAt(at, allow));
         }
 
+        public static string Districts()
+        {
+            return CsaiSimulationThread.Run(() => CsaiDistricts.ListDistricts());
+        }
+
+        public static string InspectDistrict(string districtRef)
+        {
+            return CsaiSimulationThread.Run(() => CsaiDistricts.InspectDistrict(districtRef));
+        }
+
+        public static string PaintDistrict(
+            string shape,
+            Vector2 start,
+            Vector2? end,
+            float radius,
+            string districtRef,
+            string customName,
+            bool overwrite,
+            bool previewOnly)
+        {
+            return CsaiSimulationThread.Run(() => CsaiDistricts.PaintDistrict(shape, start, end, radius, districtRef, customName, overwrite, previewOnly));
+        }
+
+        public static string EraseDistrict(
+            string mode,
+            string districtRef,
+            Vector2? start,
+            Vector2? end,
+            float radius,
+            bool previewOnly)
+        {
+            return CsaiSimulationThread.Run(() => CsaiDistricts.EraseDistrict(mode, districtRef, start, end, radius, previewOnly));
+        }
+
+        public static string RenameDistrict(string districtRef, string newName)
+        {
+            return CsaiSimulationThread.Run(() => CsaiDistricts.RenameDistrict(districtRef, newName));
+        }
+
+        public static string Policies(string districtRef, string categoryFilter)
+        {
+            return CsaiSimulationThread.Run(() => CsaiPolicies.ListPolicies(districtRef, categoryFilter));
+        }
+
+        public static string SetPolicy(string policyName, bool enable, string districtRef)
+        {
+            return CsaiSimulationThread.Run(() => CsaiPolicies.SetPolicy(policyName, enable, districtRef));
+        }
+
+        public static string SetSpecialization(string specName, string districtRef)
+        {
+            return CsaiSimulationThread.Run(() => CsaiPolicies.SetSpecialization(specName, districtRef));
+        }
+
         private static string FormatBulldoze(BulldozeOutcome outcome, bool previewOnly)
         {
             return CsaiJson.Ok(

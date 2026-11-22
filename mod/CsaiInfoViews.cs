@@ -359,7 +359,7 @@ namespace CitiesSkylinesAI
                 DefaultSubMode = InfoManager.SubInfoMode.Default,
                 Tabs = new InfoTabSpec[0],
                 Stats = null,
-                Legend = _ => new LegendRow[0],
+                Legend = _ => DistrictsLegend(),
             },
             new InfoViewSpec
             {
@@ -1317,6 +1317,25 @@ namespace CitiesSkylinesAI
                 LegendRow.Swatch(group, Locale.Get("INFO_RES_ORE"), colors[0]),
                 LegendRow.Swatch(group, Locale.Get("INFO_RES_FOREST"), colors[4]),
                 LegendRow.Swatch(group, Locale.Get("INFO_RES_FERTILELAND"), colors[3]),
+            };
+        }
+
+        private static LegendRow[] DistrictsLegend()
+        {
+            DistrictProperties props = Singleton<DistrictManager>.instance?.m_properties;
+            if (props != null)
+            {
+                return new[]
+                {
+                    LegendRow.Swatch("Districts", "District area", props.m_districtAreaColorInfo),
+                    LegendRow.Swatch("Districts", "District border", props.m_districtEdgeColorInfo),
+                };
+            }
+            InfoProperties.ModeProperties c = ModeColours(InfoManager.InfoMode.Districts);
+            return new[]
+            {
+                LegendRow.Swatch("Districts", "District area", c.m_activeColor),
+                LegendRow.Swatch("Districts", "District border", c.m_targetColor),
             };
         }
 

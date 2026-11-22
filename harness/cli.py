@@ -71,17 +71,28 @@ def add_view_commands(commands) -> None:
     econ = add_command(commands, "economy", "income, expenses, tax rates, service budgets and loans", ECONOMY_GUIDE)
     econ.add_argument("--details", action="store_true", help="include per-level zone, transit mode, tourism and road-toll breakdowns")
 
-    inspect_cmd = add_command(commands, "inspect", "read a building, road, junction or transit line's info window", INSPECT_GUIDE)
+    inspect_cmd = add_command(commands, "inspect", "read a building, road, junction, transit line or district's info window", INSPECT_GUIDE)
     inspect_target = inspect_cmd.add_mutually_exclusive_group(required=True)
     add_point_arg(inspect_target, "--at", "ground point to inspect")
     inspect_target.add_argument("--segment", type=int, metavar="ID", help="network segment id to inspect")
     inspect_target.add_argument("--building", type=int, metavar="ID", help="building id to inspect")
     inspect_target.add_argument("--junction", type=int, metavar="ID", help="junction id to inspect (from csai find or csai inspect --segment)")
     inspect_target.add_argument("--line", type=int, metavar="ID", help="public transit line id to inspect (from csai transit_lines)")
+    inspect_target.add_argument("--district", metavar="ID_OR_NAME", help="district id or name to inspect (from csai districts)")
     inspect_cmd.add_argument("--layer", choices=BULLDOZE_LAYERS, help="which layer to hit with --at (default: surface)")
 
     transit_list = add_command(commands, "transit_lines", "list bus, metro and passenger train lines with ridership, stops and vehicle counts", TRANSIT_LINES_GUIDE)
     transit_list.add_argument("--mode", choices=("bus", "metro", "train"), help="show only lines of this transit mode")
+
+    add_command(commands, "districts", "list painted districts with area, population, jobs, specialization and policies", DISTRICTS_GUIDE)
+
+    policies_cmd = add_command(commands, "policies", "list city-wide or district policies and industrial specializations", POLICIES_GUIDE)
+    policies_cmd.add_argument("--district", metavar="ID_OR_NAME", help="show policy states for one district (default: city-wide)")
+    policies_cmd.add_argument(
+        "--category",
+        choices=("services", "taxation", "city_planning", "specialization"),
+        help="filter to one category",
+    )
 
 
 def add_action_commands(commands) -> None:
@@ -232,6 +243,38 @@ def add_action_commands(commands) -> None:
     del_line = add_command(commands, "delete_transit_line", "delete a bus, metro or passenger train line by id", DELETE_TRANSIT_LINE_GUIDE)
     del_line.add_argument("line_id", type=int, metavar="ID", help="transit line id to delete (from csai transit_lines)")
 
+    paint = add_command(commands, "paint_district", "create or extend a district with a circle, rectangle or brush stroke", PAINT_DISTRICT_GUIDE)
+    add_point_arg(paint, "--at", "circle centre in world coordinates (use --radius to size, default 89.2 m)")
+    add_point_arg(paint, "--from", "start corner of a rectangle, or start point of a brush stroke (with --radius)", dest="start")
+    add_point_arg(paint, "--to", "opposite corner of a rectangle, or end point of a brush stroke (with --radius)", dest="end")
+    paint.add_argument("--radius", type=float, metavar="METRES", help="brush radius in metres (36.7 to 500; default 89.2 with --at; turns --from/--to into a brush stroke)")
+    paint.add_argument("--district", metavar="ID_OR_NAME", help="extend an existing district instead of creating a new one")
+    paint.add_argument("--name", help="optional custom name for the new district")
+    paint.add_argument("--overwrite", action="store_true", help="paint over cells already belonging to other districts (default: preserve them)")
+    add_preview_arg(paint, "report cells, area, skipped/overwritten cells and clamping without painting")
+
+    erase = add_command(commands, "erase_district", "erase part of a district or delete a whole district", ERASE_DISTRICT_GUIDE)
+    erase.add_argument("--district", metavar="ID_OR_NAME", help="district id or name (alone or with --all deletes the whole district; with --at or --from/--to erases only that district inside the shape)")
+    erase.add_argument("--all", dest="erase_all", action="store_true", help="delete the entire district specified by --district")
+    add_point_arg(erase, "--at", "circle centre to erase in world coordinates (use --radius to size, default 89.2 m)")
+    add_point_arg(erase, "--from", "start corner of a rectangle, or start point of a brush stroke (with --radius)", dest="start")
+    add_point_arg(erase, "--to", "opposite corner of a rectangle, or end point of a brush stroke (with --radius)", dest="end")
+    erase.add_argument("--radius", type=float, metavar="METRES", help="erase brush radius in metres (19.2 to 500; default 89.2 with --at; turns --from/--to into a brush stroke)")
+    add_preview_arg(erase, "report cells and affected districts without erasing")
+
+    rename = add_command(commands, "rename_district", "rename an existing district", RENAME_DISTRICT_GUIDE)
+    rename.add_argument("district", metavar="ID_OR_NAME", help="district id or current name (from csai districts)")
+    rename.add_argument("name", metavar="NEW_NAME", help="new name for the district")
+
+    policy = add_command(commands, "set_policy", "turn a policy on or off city-wide or for one district", SET_POLICY_GUIDE)
+    policy.add_argument("policy", metavar="NAME", help="policy name or slug (from csai policies)")
+    policy.add_argument("state", choices=("on", "off"), help="whether to turn the policy on or off")
+    policy.add_argument("--district", metavar="ID_OR_NAME", help="apply to one district instead of city-wide")
+
+    spec = add_command(commands, "set_specialization", "set or clear an industrial specialization on a district", SET_SPECIALIZATION_GUIDE)
+    spec.add_argument("specialization", choices=("farming", "forestry", "oil", "ore", "none"), help="industrial specialization to apply, or 'none' for generic industry")
+    spec.add_argument("--district", metavar="ID_OR_NAME", required=True, help="district id or name (industrial specializations apply per-district only)")
+
 
 def validate_arguments(parser: argparse.ArgumentParser, arguments: argparse.Namespace) -> None:
     if arguments.command == "zone":
@@ -297,6 +340,44 @@ def validate_arguments(parser: argparse.ArgumentParser, arguments: argparse.Name
         ))
         if not has_change:
             parser.error("specify at least one change (--name, --color, --budget, --schedule, --add-stop, --move-stop or --remove-stop)")
+    if arguments.command == "paint_district":
+        has_at = arguments.at is not None
+        has_endpoints = arguments.start is not None or arguments.end is not None
+        if has_at == has_endpoints:
+            parser.error("paint_district takes either --at X Z, or --from X Z --to X Z")
+        if has_endpoints and not (arguments.start is not None and arguments.end is not None):
+            parser.error("painting a rectangle or stroke requires both --from and --to")
+        if arguments.district and arguments.name:
+            parser.error("--name can only be used when creating a new district (use csai rename_district to rename an existing one)")
+        if arguments.radius is not None and (arguments.radius < 36.7 or arguments.radius > 500.0):
+            parser.error("--radius must be between 36.7 and 500 metres")
+        if has_endpoints and arguments.radius is None:
+            if abs(arguments.end[0] - arguments.start[0]) < 40.0 or abs(arguments.end[1] - arguments.start[1]) < 40.0:
+                parser.error("a district rectangle must be at least 40 m wide on both axes")
+    if arguments.command == "erase_district":
+        has_at = arguments.at is not None
+        has_endpoints = arguments.start is not None or arguments.end is not None
+        has_geom = has_at or has_endpoints
+        if has_at and has_endpoints:
+            parser.error("erase_district cannot combine --at with --from/--to")
+        if has_endpoints and not (arguments.start is not None and arguments.end is not None):
+            parser.error("erasing a rectangle or stroke requires both --from and --to")
+        if arguments.erase_all:
+            if not arguments.district:
+                parser.error("--all requires --district ID_OR_NAME")
+            if has_geom:
+                parser.error("--all cannot be combined with --at or --from/--to")
+            if arguments.radius is not None:
+                parser.error("--radius cannot be used with --all")
+        elif not has_geom:
+            if not arguments.district:
+                parser.error("erase_district requires --district ID_OR_NAME (to delete a whole district) or geometry (--at X Z, or --from X Z --to X Z)")
+            if arguments.radius is not None:
+                parser.error("--radius requires --at or --from/--to")
+        if arguments.radius is not None and (arguments.radius < 19.2 or arguments.radius > 500.0):
+            parser.error("--radius must be between 19.2 and 500 metres")
+    if arguments.command == "rename_district" and not arguments.name.strip():
+        parser.error("NEW_NAME cannot be empty")
 
 
 def add_command(commands, name: str, help: str, description: str | None = None) -> argparse.ArgumentParser:
@@ -796,10 +877,10 @@ Examples:
 
 
 INSPECT_GUIDE = """\
-Read the info window for one building, road/network segment, junction or
-transit line, the same details a player sees when clicking it in the game.
+Read the info window for one building, road/network segment, junction, transit
+line or district, the same details a player sees when clicking it in the game.
 
-Choose the target in one of five ways:
+Choose the target in one of six ways:
   --at X Z       the object on top at that ground point, from straight above.
                  Ignores trees and props.
   --building ID  a specific building (an id from csai place_building,
@@ -810,6 +891,9 @@ Choose the target in one of five ways:
                  --segment), showing traffic lights, stop signs and each leg
   --line ID      a specific public transit line (an id from csai transit_lines),
                  showing stops, hop lengths, vehicles, ridership and problems
+  --district ID_OR_NAME
+                 a specific district by id or name (from csai districts),
+                 showing area, bounds, specialization, policies and stats
 
 --layer LAYER (with --at only)
   surface   roads, power lines, bridges and buildings (the default)
@@ -821,7 +905,8 @@ Examples:
   csai inspect --at 240 -320
   csai inspect --segment 412
   csai inspect --junction 14560
-  csai inspect --line 1"""
+  csai inspect --line 1
+  csai inspect --district "Oak Hills" """.rstrip()
 
 
 TRANSIT_LINES_GUIDE = """\
@@ -976,3 +1061,131 @@ dams cannot be relocated.
 Examples:
   csai relocate_building --building 39946 --to 720 680 --preview
   csai relocate_building --from 680 680 --to 720 680"""
+
+
+DISTRICTS_GUIDE = '''\
+List every painted district in the city with its id, name, area (ha), centre
+coordinates, population, workers/workplaces, industrial specialization and
+active policies.
+
+Use csai inspect --district ID_OR_NAME for full district demographics, land
+value, pollution, crime and building levels, or csai look --view districts to
+see districts drawn on the map.
+
+Examples:
+  csai districts
+  csai inspect --district "Oak Hills"'''
+
+
+PAINT_DISTRICT_GUIDE = '''\
+Create a new district or extend an existing one on tiles you own.
+
+Choose one shape:
+  --at X Z [--radius METRES]
+      Paint a circular brush centred at (X, Z). Default radius is 89.2 m
+      (minimum 36.7 m, maximum 500 m).
+  --from X1 Z1 --to X2 Z2
+      Without --radius: paint an axis-aligned rectangle between the two
+      corners (at least 40 m wide on both axes).
+      With --radius METRES: paint a rounded brush stroke along the segment
+      from (X1, Z1) to (X2, Z2) (radius 36.7 m to 500 m).
+
+Options:
+  --district ID_OR_NAME  extend an existing district instead of creating one
+  --name NAME            custom name for a new district (if omitted, the game
+                         assigns a random neighborhood name; cannot combine with
+                         --district — use csai rename_district to rename)
+  --overwrite            paint over cells belonging to other districts
+                         (default preserves existing neighboring districts)
+  --preview              report cells, area, skipped/overwritten cells and
+                         owned-tile clamping without modifying the map
+
+Examples:
+  csai paint_district --from 200 100 --to 420 280 --name "River Farms" --preview
+  csai paint_district --from 200 100 --to 420 280 --name "River Farms"
+  csai paint_district --at -200 150 --radius 120
+  csai paint_district --from -200 150 --to 50 150 --radius 80 --district "Oak Hills"'''
+
+
+ERASE_DISTRICT_GUIDE = """\
+Delete an entire district or erase district cells inside a shape.
+
+Delete a whole district:
+  --district ID_OR_NAME [--all]
+      Removes every cell belonging to that district and deletes it cleanly.
+
+Erase a shape:
+  --at X Z [--radius METRES]
+      Erase a circular brush (default radius 89.2 m; minimum 19.2 m, max 500 m).
+  --from X1 Z1 --to X2 Z2 [--radius METRES]
+      Erase a rectangle (without --radius) or a brush stroke (with --radius).
+  --district ID_OR_NAME (optional with geometry)
+      Restrict the erase to cells belonging to that district only, leaving
+      other districts untouched. Without --district, erases any district in
+      the shape.
+
+Pass --preview to see which cells and districts would be removed or shrunk
+without modifying the map.
+
+Examples:
+  csai erase_district --district "River Farms" --preview
+  csai erase_district --district "River Farms"
+  csai erase_district --at -200 150 --radius 60
+  csai erase_district --district 1 --from 200 100 --to 260 280"""
+
+
+RENAME_DISTRICT_GUIDE = '''\
+Rename an existing district (identified by its id or current name from
+csai districts).
+
+Examples:
+  csai rename_district 1 "Riverside"
+  csai rename_district "Oak Hills" "Old Town"'''
+
+
+POLICIES_GUIDE = """\
+List city-wide or per-district policies (Services, Taxation, City Planning)
+and the 4 base-game industrial specializations (Farming, Forestry, Oil, Ore).
+
+Without --district, shows city-wide policy states. Pass --district ID_OR_NAME
+to see which policies and industrial specialization are active on one specific
+district. Pass --category services|taxation|city_planning|specialization to
+filter to one section.
+
+Examples:
+  csai policies
+  csai policies --district "River Farms"
+  csai policies --category taxation
+  csai policies --category specialization"""
+
+
+SET_POLICY_GUIDE = """\
+Turn a Services, Taxation or City Planning policy on or off, either city-wide
+(default) or for one specific district (--district ID_OR_NAME). Toggling a
+policy city-wide also enables or disables it across all existing districts
+(matching the game's city-wide policy panel).
+
+NAME matches the policy's display name or slug from csai policies
+(case-insensitive). Enabling a taxation policy automatically turns off its
+opposing raise/relief pair on the same scope. Industrial specializations are
+set per-district with csai set_specialization instead.
+
+Examples:
+  csai set_policy "Recycling" on
+  csai set_policy heavy_traffic_ban on --district "Old Town"
+  csai set_policy "Small Business Enthusiast" off --district 1"""
+
+
+SET_SPECIALIZATION_GUIDE = '''\
+Set or clear a base-game industrial specialization on a painted district:
+farming, forestry, oil, ore, or none (generic industry).
+
+Industrial specializations apply per-district only (--district is required).
+Use csai look --view natural_resources to locate fertile land, forests, oil
+and ore before painting an industrial district. Existing generic or mismatched
+industrial buildings inside the district will gradually redevelop into the new
+specialization as game time advances.
+
+Examples:
+  csai set_specialization farming --district "River Farms"
+  csai set_specialization none --district "River Farms"'''

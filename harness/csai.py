@@ -8,6 +8,16 @@ from pathlib import Path
 from build_menu import BuildingType, details, front_heading, game_rotation, parse_building_types
 from cli import FACING_POSITIVE_Z, STRAIGHT_DOWN, parse_arguments
 from collisions import collision_lines
+from districts import (
+    DEFAULT_BRUSH_RADIUS,
+    format_districts,
+    format_erase_district,
+    format_paint_district,
+    format_policies,
+    format_rename_district,
+    format_set_policy,
+    format_set_specialization,
+)
 from economy import format_cents, format_economy, format_signed_whole
 from inspect_object import format_inspect
 from map_grid import (
@@ -165,12 +175,27 @@ def everything_unlocked() -> dict[str, set[str]]:
     menu = send("building_types")
     buildings = parse_building_types(menu["types"], menu["tooltips"])
     tiles = send("map_tiles")["states"]
-    return {
+    unlocked = {
         "buildings": {building.name for building in buildings if building.unlocked},
         "networks": set(send("network_types")["unlocked"]),
         "zone types": {title for code, title, unlocked, *_ in (row.split(FIELD_SEPARATOR) for row in send("zone_types")["types"]) if unlocked == "1"},
         "tiles you can buy": {str(index) for index, state in enumerate(tiles) if state == "can_buy"},
+        "policies": set(),
+        "industrial specializations": set(),
     }
+    try:
+        pol = send("policies", "", "")
+    except GameError:
+        pol = {}
+    for row in pol.get("policies") or []:
+        parts = row.split(FIELD_SEPARATOR)
+        if len(parts) >= 5 and parts[4] == "1":
+            unlocked["policies"].add(parts[2])
+    for row in pol.get("specializations") or []:
+        parts = row.split(FIELD_SEPARATOR)
+        if len(parts) >= 4 and parts[3] == "1":
+            unlocked["industrial specializations"].add(parts[1])
+    return unlocked
 
 
 def milestone_notes(milestones: list[str], unlocked_before: dict[str, set[str]], popups_closed: int) -> list[str]:
@@ -1021,10 +1046,12 @@ def inspect_object(arguments: argparse.Namespace) -> str:
         answer = send("inspect_junction", arguments.junction)
     elif arguments.line is not None:
         answer = send("inspect_line", arguments.line)
+    elif arguments.district is not None:
+        answer = send("inspect_district", arguments.district)
     else:
         answer = send("inspect_building", arguments.building)
     if not answer["found"]:
-        raise GameError(nothing_to_inspect(arguments))
+        raise GameError(answer.get("reason") or nothing_to_inspect(arguments))
     return format_inspect(answer)
 
 
@@ -1035,6 +1062,8 @@ def nothing_to_inspect(arguments: argparse.Namespace) -> str:
         return f"There is no junction {arguments.junction}."
     if arguments.line is not None:
         return f"There is no transit line {arguments.line}."
+    if arguments.district is not None:
+        return f"There is no district '{arguments.district}'."
     if arguments.building is not None:
         return f"There is no building {arguments.building}."
     layer = arguments.layer or "surface"
@@ -1407,6 +1436,108 @@ def relocate_building(arguments: argparse.Namespace) -> str:
     return "\n".join(lines)
 
 
+def districts(arguments: argparse.Namespace) -> str:
+    return format_districts(send("districts"))
+
+
+def paint_district(arguments: argparse.Namespace) -> str:
+    if arguments.at is not None:
+        shape = "circle"
+        x1, z1 = arguments.at
+        x2, z2 = "", ""
+        radius = str(arguments.radius if arguments.radius is not None else DEFAULT_BRUSH_RADIUS)
+    elif arguments.radius is not None:
+        shape = "stroke"
+        x1, z1 = arguments.start
+        x2, z2 = arguments.end
+        radius = str(arguments.radius)
+    else:
+        shape = "rect"
+        x1, z1 = arguments.start
+        x2, z2 = arguments.end
+        radius = ""
+
+    overwrite_flag = "overwrite" if arguments.overwrite else "preserve"
+    mode = "preview" if arguments.preview else "paint"
+    answer = send(
+        "paint_district",
+        shape,
+        x1,
+        z1,
+        x2,
+        z2,
+        radius,
+        arguments.district or "",
+        arguments.name or "",
+        overwrite_flag,
+        mode,
+    )
+    output = format_paint_district(answer, preview=arguments.preview, extending=bool(arguments.district))
+    if not arguments.preview and answer.get("errors"):
+        raise GameError(output)
+    return output
+
+
+def erase_district(arguments: argparse.Namespace) -> str:
+    if arguments.at is not None:
+        mode = "circle"
+        x1, z1 = arguments.at
+        x2, z2 = "", ""
+        radius = str(arguments.radius if arguments.radius is not None else DEFAULT_BRUSH_RADIUS)
+    elif arguments.start is not None:
+        x1, z1 = arguments.start
+        x2, z2 = arguments.end
+        if arguments.radius is not None:
+            mode = "stroke"
+            radius = str(arguments.radius)
+        else:
+            mode = "rect"
+            radius = ""
+    else:
+        mode = "all"
+        x1 = z1 = x2 = z2 = radius = ""
+
+    action = "preview" if arguments.preview else "erase"
+    answer = send(
+        "erase_district",
+        mode,
+        arguments.district or "",
+        x1,
+        z1,
+        x2,
+        z2,
+        radius,
+        action,
+    )
+    output = format_erase_district(answer, preview=arguments.preview)
+    if not arguments.preview and answer.get("errors"):
+        raise GameError(output)
+    return output
+
+
+def rename_district(arguments: argparse.Namespace) -> str:
+    answer = send("rename_district", arguments.district, arguments.name)
+    if not answer["found"]:
+        raise GameError(answer.get("reason") or f"There is no district '{arguments.district}'.")
+    return format_rename_district(answer)
+
+
+def policies(arguments: argparse.Namespace) -> str:
+    category = arguments.category or ""
+    answer = send("policies", arguments.district or "", category)
+    return format_policies(answer, category_filter=category)
+
+
+def set_policy(arguments: argparse.Namespace) -> str:
+    answer = send("set_policy", arguments.policy, arguments.state, arguments.district or "")
+    return format_set_policy(answer)
+
+
+def set_specialization(arguments: argparse.Namespace) -> str:
+    answer = send("set_specialization", arguments.specialization, arguments.district)
+    return format_set_specialization(answer)
+
+
 def table(headings: list[str], rows: list[list[str]]) -> list[str]:
     widths = [max(len(cell) for cell in column) for column in zip(headings, *rows)]
     return ["  " + "  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in [headings, *rows]]
@@ -1425,9 +1556,16 @@ COMMANDS = {
     "economy": economy,
     "inspect": inspect_object,
     "transit_lines": transit_lines,
+    "districts": districts,
+    "policies": policies,
     "create_transit_line": create_transit_line,
     "set_transit_line": set_transit_line,
     "delete_transit_line": delete_transit_line,
+    "paint_district": paint_district,
+    "erase_district": erase_district,
+    "rename_district": rename_district,
+    "set_policy": set_policy,
+    "set_specialization": set_specialization,
     "advance_time": advance_time,
     "network_types": network_types,
     "build_network": build_network,

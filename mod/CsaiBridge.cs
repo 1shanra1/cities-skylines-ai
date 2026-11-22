@@ -208,6 +208,38 @@ namespace CitiesSkylinesAI
             { "allow_intercity_trains_at", arguments => CsaiCommands.AllowIntercityTrainsAt(
                 at: arguments.Point(0),
                 allow: arguments.Flag(2, "on", "off")) },
+            { "districts", arguments => CsaiCommands.Districts() },
+            { "inspect_district", arguments => CsaiCommands.InspectDistrict(
+                districtRef: arguments.Text(0)) },
+            { "paint_district", arguments => CsaiCommands.PaintDistrict(
+                shape: arguments.Text(0),
+                start: arguments.Point(1),
+                end: string.IsNullOrEmpty(arguments.OptionalText(3)) ? (Vector2?)null : arguments.Point(3),
+                radius: string.IsNullOrEmpty(arguments.OptionalText(5)) ? 0f : arguments.Number(5),
+                districtRef: arguments.OptionalText(6),
+                customName: arguments.OptionalText(7),
+                overwrite: arguments.Flag(8, "overwrite", "preserve"),
+                previewOnly: arguments.Flag(9, "preview", "paint")) },
+            { "erase_district", arguments => CsaiCommands.EraseDistrict(
+                mode: arguments.Text(0),
+                districtRef: arguments.OptionalText(1),
+                start: string.IsNullOrEmpty(arguments.OptionalText(2)) ? (Vector2?)null : arguments.Point(2),
+                end: string.IsNullOrEmpty(arguments.OptionalText(4)) ? (Vector2?)null : arguments.Point(4),
+                radius: string.IsNullOrEmpty(arguments.OptionalText(6)) ? 0f : arguments.Number(6),
+                previewOnly: arguments.Flag(7, "preview", "erase")) },
+            { "rename_district", arguments => CsaiCommands.RenameDistrict(
+                districtRef: arguments.Text(0),
+                newName: arguments.Text(1)) },
+            { "policies", arguments => CsaiCommands.Policies(
+                districtRef: arguments.OptionalText(0),
+                categoryFilter: arguments.OptionalText(1)) },
+            { "set_policy", arguments => CsaiCommands.SetPolicy(
+                policyName: arguments.Text(0),
+                enable: arguments.Flag(1, "on", "off"),
+                districtRef: arguments.OptionalText(2)) },
+            { "set_specialization", arguments => CsaiCommands.SetSpecialization(
+                specName: arguments.Text(0),
+                districtRef: arguments.Text(1)) },
         };
 
         private const int PortAttempts = 25;
