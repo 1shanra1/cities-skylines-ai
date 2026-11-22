@@ -433,7 +433,9 @@ def message_blocks(event: dict) -> list[dict]:
 
 
 def first_sentence(text: str) -> str:
-    return text.split("\n")[0].split(". ")[0].rstrip(".")
+    line = text.split("\n")[0].split(". ")[0].rstrip(".")
+    line = re.sub(r"^#+\s*", "", line)
+    return line.replace("`", "").replace("**", "").strip()
 
 
 def tool_step(block: dict, workspace: str) -> dict:
