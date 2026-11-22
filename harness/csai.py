@@ -1019,6 +1019,8 @@ def inspect_object(arguments: argparse.Namespace) -> str:
         answer = send("inspect_segment", arguments.segment)
     elif arguments.junction is not None:
         answer = send("inspect_junction", arguments.junction)
+    elif arguments.line is not None:
+        answer = send("inspect_line", arguments.line)
     else:
         answer = send("inspect_building", arguments.building)
     if not answer["found"]:
@@ -1031,6 +1033,8 @@ def nothing_to_inspect(arguments: argparse.Namespace) -> str:
         return f"There is no network segment {arguments.segment}."
     if arguments.junction is not None:
         return f"There is no junction {arguments.junction}."
+    if arguments.line is not None:
+        return f"There is no transit line {arguments.line}."
     if arguments.building is not None:
         return f"There is no building {arguments.building}."
     layer = arguments.layer or "surface"
@@ -1038,6 +1042,117 @@ def nothing_to_inspect(arguments: argparse.Namespace) -> str:
     if layer == "surface":
         return f"Nothing to inspect at {where}."
     return f"Nothing to inspect at {where} on the {layer} layer."
+
+
+def transit_lines(arguments: argparse.Namespace) -> str:
+    mode_filter = arguments.mode or ""
+    answer = send("transit_lines", mode_filter)
+    rows = [row.split(FIELD_SEPARATOR) for row in answer["lines"]]
+    scope = f"{mode_filter} " if mode_filter else ""
+    if not rows:
+        lines = [f"No {scope}transit lines in the city."]
+    else:
+        noun = "line" if len(rows) == 1 else "lines"
+        lines = [f"Found {len(rows)} {scope}transit {noun}."]
+        table_rows = []
+        for (
+            line_id, name, mode, status, schedule, stops, length_m,
+            active_veh, target_veh, budget_pct, residents, tourists, trips_saved, color,
+        ) in rows:
+            total_pax = int(residents) + int(tourists)
+            length_i = int(length_m)
+            length_str = f"{length_i / 1000:.1f} km" if length_i >= 1000 else f"{length_i} m"
+            table_rows.append([
+                line_id,
+                name,
+                mode,
+                status,
+                schedule,
+                stops,
+                length_str,
+                f"{active_veh}/{target_veh}",
+                f"{budget_pct}%",
+                f"{total_pax:,}",
+                f"{trips_saved}%",
+            ])
+        lines += ["", *table(
+            ["id", "name", "mode", "status", "schedule", "stops", "length", "vehicles", "budget", "pax/wk", "saved"],
+            table_rows,
+        )]
+    if answer.get("has_bus_lines") and (not mode_filter or mode_filter == "bus"):
+        if answer["bus_depot_count"] == 0:
+            lines += ["", "Warning: no Bus Depot is built — bus lines will stay at 0 vehicles until you place and power a Bus Depot."]
+        elif answer["active_bus_depot_count"] == 0:
+            lines += ["", "Warning: all Bus Depots are currently turned off — bus lines cannot spawn vehicles."]
+    return "\n".join(lines)
+
+
+def create_transit_line(arguments: argparse.Namespace) -> str:
+    if len(arguments.stops) < 2:
+        raise GameError("a transit line needs at least 2 stops")
+    stops_encoded = ";".join(f"{x},{z}" for x, z in arguments.stops)
+    mode = "preview" if arguments.preview else "create"
+    budget = "" if arguments.budget is None else str(arguments.budget)
+    answer = send(
+        "create_transit_line",
+        arguments.mode,
+        stops_encoded,
+        arguments.name or "",
+        arguments.color or "",
+        budget,
+        arguments.schedule or "24h",
+        mode,
+        reply_timeout=SCREENSHOT_REPLY_TIMEOUT_SECONDS,
+    )
+
+    length_m = answer["length_m"]
+    length_str = f"{length_m / 1000:.2f} km ({length_m:.0f} m)" if length_m >= 1000 else f"{length_m:.0f} m"
+    stops = answer["stops"]
+    stop_count = len(stops)
+    valid = answer["valid"]
+
+    target_veh = answer["target_vehicles"]
+    veh_noun = "vehicle" if target_veh == 1 else "vehicles"
+    if arguments.preview:
+        if valid:
+            lines = [
+                f"Preview of {answer['mode']} line '{answer['name']}' ({stop_count} stops, {length_str}, "
+                f"target {target_veh} {veh_noun} at {answer['budget_pct']}% budget, schedule {answer['schedule']}, color {answer['color']}). Nothing was created."
+            ]
+        else:
+            lines = [f"Preview of {answer['mode']} line ({stop_count} stops): route is incomplete or disconnected. Nothing was created."]
+    elif answer["created"]:
+        lines = [
+            f"Created {answer['mode']} line '{answer['name']}' as line {answer['line_id']} "
+            f"({stop_count} stops, {length_str}, target {target_veh} {veh_noun} at {answer['budget_pct']}% budget, schedule {answer['schedule']}, color {answer['color']})."
+        ]
+    else:
+        lines = [f"Did not create {answer['mode']} line."]
+
+    if stops:
+        lines.append("Stops:")
+        for row in stops:
+            idx, node_id, x, z, elev, req_x, req_z, location, hop_m, hop_status = row.split(FIELD_SEPARATOR)
+            next_idx = (int(idx) + 1) % stop_count
+            elev_i = int(elev)
+            height = f", {format_elevation(elev_i)}" if elev_i != 0 else ""
+            loc = f" {location}" if location else ""
+            snapped = ""
+            if distance_to([float(req_x), float(req_z)], (float(x), float(z))) > SNAP_NOTICE_DISTANCE:
+                snapped = f" (snapped from ({req_x}, {req_z}))"
+            hop = f"→ {hop_m} m to stop {next_idx}" if hop_status == "ok" else f"→ NO PATH to stop {next_idx}"
+            lines.append(f"  {idx}: ({x}, {z}){height}{loc}{snapped} {hop}")
+
+    if answer.get("bus_depot_warning"):
+        lines.append(f"Warning: {answer['bus_depot_warning']}")
+
+    if answer["errors"]:
+        refusal = "The game would refuse it" if arguments.preview else "The game refused it"
+        lines.append(f"{refusal}: {'; '.join(answer['errors'])}")
+
+    if not arguments.preview and not answer["created"]:
+        raise GameError("\n".join(lines))
+    return "\n".join(lines)
 
 
 def set_junction(arguments: argparse.Namespace) -> str:
@@ -1241,6 +1356,8 @@ COMMANDS = {
     "demand": demand,
     "economy": economy,
     "inspect": inspect_object,
+    "transit_lines": transit_lines,
+    "create_transit_line": create_transit_line,
     "advance_time": advance_time,
     "network_types": network_types,
     "build_network": build_network,

@@ -760,6 +760,30 @@ namespace CitiesSkylinesAI
             return CsaiSimulationThread.Run(() => CsaiJunctions.Inspect((ushort)id));
         }
 
+        public static string TransitLines(string modeFilter)
+        {
+            return CsaiSimulationThread.Run(() => CsaiTransit.ListLines(modeFilter));
+        }
+
+        public static string InspectLine(int id)
+        {
+            if (id <= 0 || id > ushort.MaxValue)
+                return CsaiJson.Ok("found", false, "kind", "");
+            return CsaiSimulationThread.Run(() => CsaiTransit.InspectLine((ushort)id));
+        }
+
+        public static string CreateTransitLine(
+            string mode,
+            string stopsEncoded,
+            string name,
+            string color,
+            int? budgetPct,
+            string schedule,
+            bool previewOnly)
+        {
+            return CsaiSimulationThread.Run(() => CsaiTransitBuilder.CreateLine(mode, stopsEncoded, name, color, budgetPct, schedule, previewOnly));
+        }
+
         public static string SetJunctionLights(int junctionId, bool turnOn)
         {
             if (junctionId <= 0 || junctionId > ushort.MaxValue)

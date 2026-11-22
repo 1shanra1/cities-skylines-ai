@@ -19,6 +19,8 @@ def format_inspect(answer: dict) -> str:
         return format_segment(answer)
     if kind == "junction":
         return format_junction(answer)
+    if kind == "transit_line":
+        return format_transit_line(answer)
     raise ValueError(f"unsupported inspect kind '{kind}'")
 
 
@@ -260,6 +262,52 @@ def format_junction(answer: dict) -> str:
             else:
                 stop_label = "no stop sign"
             lines.append(f"  segment {seg_id}: {street} ({seg_type}{bearing}, {flow_label}) — {stop_label}")
+
+    lines += ["", *format_problem_lines(answer["problems"])]
+    return "\n".join(lines)
+
+
+def format_transit_line(answer: dict) -> str:
+    lines = [f"{answer['name']} (line {answer['id']})"]
+    lines.append(f"Type: {answer['mode_title']} ({answer['mode']})")
+    lines.append(f"Status: {answer['status']}")
+    lines.append(f"Schedule: {answer['schedule']}")
+    lines.append(f"Color: {answer['color']}")
+    length_m = answer["length_m"]
+    length_str = f"{length_m / 1000:.2f} km ({length_m:.0f} m)" if length_m >= 1000 else f"{length_m:.0f} m"
+    lines.append(f"Length: {length_str}")
+    active = answer["active_vehicles"]
+    target = answer["target_vehicles"]
+    budget = answer["budget_pct"]
+    lines.append(f"Vehicles: {active} / {target} (line budget {budget}%)")
+    if answer["vehicle_capacity"] > 0:
+        lines.append(f"Passengers aboard: {answer['passengers_aboard']} / {answer['vehicle_capacity']}")
+    residents = answer["weekly_residents"]
+    tourists = answer["weekly_tourists"]
+    total = residents + tourists
+    lines.append(
+        f"Weekly passengers: {total} ({residents} residents, {tourists} tourists; {answer['trips_saved_pct']}% car trips saved)"
+    )
+    if answer.get("bus_depot_warning"):
+        lines.append(f"Warning: {answer['bus_depot_warning']}")
+
+    stops = answer["stops"]
+    if stops:
+        lines += ["", f"Stops ({len(stops)}):"]
+        for row in stops:
+            idx, node_id, x, z, elev, location, waiting, hop_m, hop_status = row.split(FIELD_SEPARATOR)
+            next_idx = (int(idx) + 1) % len(stops)
+            elev_i = int(elev)
+            height = f", {format_elevation(elev_i)}" if elev_i != 0 else ""
+            loc = f" {location}" if location else ""
+            wait_str = f"{waiting} waiting"
+            if hop_status == "ok":
+                hop_str = f"→ {hop_m} m to stop {next_idx}"
+            elif hop_status == "calculating":
+                hop_str = f"→ calculating path to stop {next_idx}"
+            else:
+                hop_str = f"→ NO PATH to stop {next_idx}"
+            lines.append(f"  {idx}: ({x}, {z}){height}{loc} — {wait_str} {hop_str}")
 
     lines += ["", *format_problem_lines(answer["problems"])]
     return "\n".join(lines)

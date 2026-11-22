@@ -71,13 +71,17 @@ def add_view_commands(commands) -> None:
     econ = add_command(commands, "economy", "income, expenses, tax rates, service budgets and loans", ECONOMY_GUIDE)
     econ.add_argument("--details", action="store_true", help="include per-level zone, transit mode, tourism and road-toll breakdowns")
 
-    inspect_cmd = add_command(commands, "inspect", "read a building, road or junction's info window", INSPECT_GUIDE)
+    inspect_cmd = add_command(commands, "inspect", "read a building, road, junction or transit line's info window", INSPECT_GUIDE)
     inspect_target = inspect_cmd.add_mutually_exclusive_group(required=True)
     add_point_arg(inspect_target, "--at", "ground point to inspect")
     inspect_target.add_argument("--segment", type=int, metavar="ID", help="network segment id to inspect")
     inspect_target.add_argument("--building", type=int, metavar="ID", help="building id to inspect")
     inspect_target.add_argument("--junction", type=int, metavar="ID", help="junction id to inspect (from csai find or csai inspect --segment)")
+    inspect_target.add_argument("--line", type=int, metavar="ID", help="public transit line id to inspect (from csai transit_lines)")
     inspect_cmd.add_argument("--layer", choices=BULLDOZE_LAYERS, help="which layer to hit with --at (default: surface)")
+
+    transit_list = add_command(commands, "transit_lines", "list bus, metro and passenger train lines with ridership, stops and vehicle counts", TRANSIT_LINES_GUIDE)
+    transit_list.add_argument("--mode", choices=("bus", "metro", "train"), help="show only lines of this transit mode")
 
 
 def add_action_commands(commands) -> None:
@@ -202,6 +206,16 @@ def add_action_commands(commands) -> None:
     loan_cmd = add_command(commands, "loan", "take an available bank loan or repay an active loan early", LOAN_GUIDE)
     loan_cmd.add_argument("action", choices=("take", "repay"), help="whether to take a loan or repay an active one")
     loan_cmd.add_argument("bank", help="loan slot number (1, 2 or 3) or bank name as shown in csai economy")
+
+    create_line = add_command(commands, "create_transit_line", "create a complete bus, metro or passenger train loop from a list of stops", CREATE_TRANSIT_LINE_GUIDE)
+    create_line.add_argument("mode", choices=("bus", "metro", "train"), help="transit mode for the new line")
+    create_line.add_argument("--stop", dest="stops", action="append", nargs=2, type=float, metavar=("X", "Z"), required=True,
+                             help="stop coordinate (repeat 2+ times in route order; loop closes onto the first stop)")
+    create_line.add_argument("--name", help="optional custom line name")
+    create_line.add_argument("--color", help="optional line color (#RRGGBB or red, blue, green, orange, yellow, purple, cyan, teal, pink)")
+    create_line.add_argument("--budget", type=int, metavar="PERCENT", help="optional per-line vehicle budget percentage from 50 to 500 (default 100)")
+    create_line.add_argument("--schedule", choices=("24h", "day", "night", "paused"), default="24h", help="when vehicles run (default: 24h)")
+    add_preview_arg(create_line, "verify stop snapping, hop routes, length and target vehicles without creating the line")
 
 
 def validate_arguments(parser: argparse.ArgumentParser, arguments: argparse.Namespace) -> None:
@@ -746,18 +760,20 @@ Examples:
 
 
 INSPECT_GUIDE = """\
-Read the info window for one building, road/network segment or junction, the
-same details a player sees when clicking it in the game.
+Read the info window for one building, road/network segment, junction or
+transit line, the same details a player sees when clicking it in the game.
 
-Choose the target in one of four ways:
+Choose the target in one of five ways:
   --at X Z       the object on top at that ground point, from straight above.
                  Ignores trees and props.
   --building ID  a specific building (an id from csai place_building,
-                 csai problems or a collision message)
+                 csai buildings, csai problems or a collision message)
   --segment ID   a specific network segment (an id from csai find --segments
                  or a collision message)
   --junction ID  a specific junction (an id from csai find or csai inspect
                  --segment), showing traffic lights, stop signs and each leg
+  --line ID      a specific public transit line (an id from csai transit_lines),
+                 showing stops, hop lengths, vehicles, ridership and problems
 
 --layer LAYER (with --at only)
   surface   roads, power lines, bridges and buildings (the default)
@@ -768,7 +784,55 @@ Examples:
   csai inspect --building 124
   csai inspect --at 240 -320
   csai inspect --segment 412
-  csai inspect --junction 14560"""
+  csai inspect --junction 14560
+  csai inspect --line 1"""
+
+
+TRANSIT_LINES_GUIDE = """\
+List active Bus, Metro and Passenger Train lines in the city, matching the
+game's Public Transport Lines Overview panel.
+
+Reports each line's id, name, mode, status, schedule (24h, day, night or
+paused), stop count, route length, active vs target vehicles, per-line budget,
+weekly passengers, car trips saved percentage, and color.
+
+Use --mode bus|metro|train to filter to one mode, or csai inspect --line ID
+for a line's full stop-by-stop breakdown.
+
+Examples:
+  csai transit_lines
+  csai transit_lines --mode bus
+  csai inspect --line 1"""
+
+
+CREATE_TRANSIT_LINE_GUIDE = """\
+Create a complete Bus, Metro or Passenger Train loop in one atomic command.
+
+Every transit line in Cities: Skylines must be a closed loop returning to stop 0.
+Pass two or more stops in travel order with repeated --stop X Z flags:
+  - For a ring route (A -> B -> C -> A), list A, B, C and the closing leg back
+    to stop 0 is added automatically (repeating stop 0 at the end is also ok).
+  - For an out-and-back corridor (A -> B -> C -> B -> A), list the return stops
+    in order (for example opposite-side bus stops or intermediate stations).
+
+How stops snap:
+  bus    snaps to the sidewalk lane on the road segment at or near (X, Z); the
+         side of the road closest to (X, Z) chooses travel direction. Requires
+         an active Bus Depot on the road network to spawn buses.
+  metro  snaps to the Metro Station building at or near (X, Z) and picks the
+         underground/surface track platform automatically.
+  train  snaps to the Passenger Train Station building at or near (X, Z) and
+         picks an open platform automatically.
+
+Every hop is path-verified synchronously. If any stop cannot snap or any hop
+has no valid road/track path, nothing is created and the failing hop is
+reported. Use --preview to check snapped positions, hop lengths and target
+vehicle count before creating.
+
+Examples:
+  csai create_transit_line bus --stop 420 310 --stop 700 115 --stop 160 208 --name "Elm Crosstown" --preview
+  csai create_transit_line metro --stop 400 200 --stop 800 200 --color green
+  csai create_transit_line train --stop 140 -180 --stop 700 -180 --budget 120 --schedule 24h"""
 
 
 SWITCH_BUILDING_GUIDE = """\

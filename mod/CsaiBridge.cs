@@ -143,6 +143,18 @@ namespace CitiesSkylinesAI
                 id: arguments.Integer(0)) },
             { "inspect_junction", arguments => CsaiCommands.InspectJunction(
                 id: arguments.Integer(0)) },
+            { "transit_lines", arguments => CsaiCommands.TransitLines(
+                modeFilter: arguments.OptionalText(0)) },
+            { "inspect_line", arguments => CsaiCommands.InspectLine(
+                id: arguments.Integer(0)) },
+            { "create_transit_line", arguments => CsaiCommands.CreateTransitLine(
+                mode: arguments.Text(0),
+                stopsEncoded: arguments.Text(1),
+                name: arguments.OptionalText(2),
+                color: arguments.OptionalText(3),
+                budgetPct: string.IsNullOrEmpty(arguments.OptionalText(4)) ? (int?)null : arguments.Integer(4),
+                schedule: arguments.OptionalText(5),
+                previewOnly: arguments.Flag(6, "preview", "create")) },
             { "set_junction_lights", arguments => CsaiCommands.SetJunctionLights(
                 junctionId: arguments.Integer(0),
                 turnOn: arguments.Flag(1, "on", "off")) },
