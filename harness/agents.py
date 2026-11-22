@@ -22,6 +22,7 @@ class AgentRun:
     workspace: Path
     max_turns: int | None
     model: str | None = None
+    resume_session_id: str | None = None
 
 
 class AgentCli(Protocol):
@@ -41,6 +42,8 @@ class AgentCli(Protocol):
     def missing_setup(self) -> str | None: ...
 
     def exposures(self, first_event: dict) -> list[str]: ...
+
+    def session_id(self, event: dict) -> str | None: ...
 
     def progress_lines(self, event: dict) -> list[str]: ...
 
@@ -62,8 +65,9 @@ class ClaudeCode:
     }
 
     def command(self, run: AgentRun) -> list[str]:
+        resume = ["--resume", run.resume_session_id] if run.resume_session_id else []
         return [
-            "claude", "--print", run.task,
+            "claude", *resume, "--print", run.task,
             "--model", run.model or self.model,
             "--append-system-prompt", run.system_prompt,
             "--output-format", "stream-json", "--verbose",
@@ -74,7 +78,6 @@ class ClaudeCode:
             "--strict-mcp-config", "--mcp-config", self.no_mcp_servers,
             "--disable-slash-commands",
             "--settings", json.dumps(self.settings),
-            "--no-session-persistence",
         ]
 
     def turn_limit(self, run: AgentRun) -> list[str]:
@@ -102,6 +105,10 @@ class ClaudeCode:
         if set(first_event.get("tools") or []) != set(self.built_in_tools.split(",")):
             found.append(f"tools: {first_event.get('tools')}")
         return found
+
+    def session_id(self, event: dict) -> str | None:
+        sid = event.get("session_id")
+        return sid if isinstance(sid, str) and sid else None
 
     def missing_setup(self) -> str | None:
         self.config_folder.mkdir(parents=True, exist_ok=True)
@@ -149,6 +156,15 @@ class Antigravity:
         self._notes: dict[int, str] = {}
 
     def command(self, run: AgentRun) -> list[str]:
+        if run.resume_session_id:
+            return [
+                "agy", "--conversation", run.resume_session_id,
+                "--print", run.task,
+                "--model", run.model or self.model,
+                "--output-format", "stream-json",
+                "--dangerously-skip-permissions",
+                "--disable-slash-commands",
+            ]
         prompt = f"{run.system_prompt}\n\n---\n\n{run.task}" if run.system_prompt else run.task
         return [
             "agy", "--print", prompt,
@@ -170,9 +186,34 @@ class Antigravity:
     def exposures(self, first_event: dict) -> list[str]:
         if first_event.get("event") != "init":
             return ["the first event wasn't Antigravity's init event, so nothing could be checked"]
+        found = []
         tools = (first_event.get("init") or {}).get("tools") or []
         mcp_tools = [tool for tool in tools if isinstance(tool, str) and tool.startswith("mcp_")]
-        return [f"MCP tools: {mcp_tools}"] if mcp_tools else []
+        if mcp_tools:
+            found.append(f"MCP tools: {mcp_tools}")
+        gemini_dir = self.config_folder / ".gemini"
+        if gemini_dir.is_dir():
+            knowledge_dirs = [gemini_dir / "knowledge", *gemini_dir.glob("*/knowledge")]
+            knowledge_files = [
+                str(path.relative_to(gemini_dir))
+                for folder in knowledge_dirs
+                if folder.is_dir()
+                for path in folder.rglob("*")
+                if path.is_file()
+            ]
+            if knowledge_files:
+                found.append(f"cross-run knowledge files: {knowledge_files[:5]}")
+        return found
+
+    def session_id(self, event: dict) -> str | None:
+        for key in ("init", "result"):
+            payload = event.get(key)
+            if isinstance(payload, dict):
+                cid = payload.get("conversation_id")
+                if isinstance(cid, str) and cid:
+                    return cid
+        cid = event.get("conversation_id")
+        return cid if isinstance(cid, str) and cid else None
 
     def missing_setup(self) -> str | None:
         self.config_folder.mkdir(parents=True, exist_ok=True)

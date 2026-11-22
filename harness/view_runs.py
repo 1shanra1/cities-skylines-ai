@@ -20,6 +20,7 @@ PORT = 8765
 TASK_DIVIDER = "\n---\n"
 THUMBNAIL_PIXELS = 160
 QUIET_SECONDS = 600
+MAX_NOTE_BYTES = 200_000
 CITY_FACTS = {
     "population": re.compile(r"Population: ([\d,]+)"),
     "money": re.compile(r"Money: (\S+)"),
@@ -30,10 +31,22 @@ GAME_COMMAND = re.compile(r"csai\s+(\S+)")
 LIVE_RUNS = Path("/private/tmp/agent-runs")
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
 COMMAND_CATEGORIES = {
-    "build_network": "road", "zone": "zone", "place_building": "building", "advance_time": "time",
-    "look": "look", "map": "look", "stats": "check", "problems": "check", "info": "check", "electricity": "check",
-    "water": "check", "demand": "check", "economy": "check", "find": "check", "zones": "check", "network_types": "learn",
-    "building_types": "learn", "zone_types": "learn", "--help": "learn", "-h": "learn",
+    "build_network": "road", "upgrade_network": "road", "reverse_road": "road",
+    "set_junction": "road", "priority_road": "road",
+    "create_transit_line": "road", "set_transit_line": "road", "delete_transit_line": "road",
+    "zone": "zone", "paint_district": "zone", "erase_district": "zone", "rename_district": "zone",
+    "set_policy": "zone", "set_specialization": "zone",
+    "place_building": "building", "switch_building": "building", "empty_building": "building",
+    "allow_intercity_trains": "building", "relocate_building": "building", "bulldoze": "building",
+    "buy_tile": "building", "terraform": "building", "plant_trees": "building", "remove_trees": "building",
+    "advance_time": "time",
+    "look": "look", "map": "look",
+    "stats": "check", "problems": "check", "info": "check", "electricity": "check",
+    "water": "check", "demand": "check", "economy": "check", "find": "check", "zones": "check",
+    "buildings": "check", "inspect": "check", "transit_lines": "check", "districts": "check",
+    "policies": "check", "terrain": "check", "history": "check",
+    "network_types": "learn", "building_types": "learn", "zone_types": "learn", "tree_types": "learn",
+    "--help": "learn", "-h": "learn",
 }
 BUILDING_CATEGORIES = ("road", "zone", "building")
 CATEGORY_PRIORITY = ("time", "look", "check", "learn")
@@ -45,15 +58,65 @@ def run_ids() -> list[str]:
     return sorted((folder.name for folder in RUNS.iterdir() if (folder / "transcript.jsonl").exists()), reverse=True)
 
 
+def notes_directory(run_id: str) -> Path | None:
+    for candidate in (LIVE_RUNS / run_id / "workspace" / "notes", RUNS / run_id / "workspace" / "notes"):
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
+def run_mtime_key(run_id: str) -> tuple[int, int]:
+    transcript_mtime = (RUNS / run_id / "transcript.jsonl").stat().st_mtime_ns
+    notes_mtime = 0
+    notes_dir = notes_directory(run_id)
+    if notes_dir is not None:
+        for path in notes_dir.rglob("*"):
+            if path.is_file():
+                notes_mtime = max(notes_mtime, path.stat().st_mtime_ns)
+    return transcript_mtime, notes_mtime
+
+
 def read_run(run_id: str) -> dict:
-    return parse_run(run_id, (RUNS / run_id / "transcript.jsonl").stat().st_mtime_ns)
+    return parse_run(run_id, run_mtime_key(run_id))
+
+
+def read_notes_files(run_id: str) -> list[dict]:
+    notes_dir = notes_directory(run_id)
+    if notes_dir is None:
+        return []
+    files = []
+    for path in sorted(notes_dir.rglob("*")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(notes_dir)
+        if any(part.startswith(".") for part in rel.parts):
+            continue
+        if path.suffix.lower() in IMAGE_TYPES:
+            continue
+        try:
+            raw = path.read_bytes()
+            if len(raw) > MAX_NOTE_BYTES:
+                text = raw[:MAX_NOTE_BYTES].decode("utf-8", errors="replace") + "\n\n… (truncated)"
+            else:
+                text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        updated = datetime.fromtimestamp(path.stat().st_mtime).isoformat(timespec="seconds")
+        files.append({"path": rel.as_posix(), "content": text, "updated": updated})
+    return files
+
+
+def is_note_path(rel_name: str) -> bool:
+    normalized = (rel_name or "").lstrip("./")
+    return normalized.startswith("notes/")
 
 
 @lru_cache(maxsize=64)
-def parse_run(run_id: str, modified: int) -> dict:
+def parse_run(run_id: str, modified: tuple[int, int]) -> dict:
     folder = RUNS / run_id
     details = json.loads((folder / "run.json").read_text())
     goal = details["task"].split(TASK_DIVIDER)[-1].strip()
+    sessions = details.get("sessions") or []
     run = {
         "id": run_id,
         "started": details["started"],
@@ -62,6 +125,8 @@ def parse_run(run_id: str, modified: int) -> dict:
         "task": details["task"],
         "system_prompt": details.get("system_prompt"),
         "duration_seconds": None,
+        "sessions_count": max(1, len(sessions)),
+        "notes_files": read_notes_files(run_id),
         "steps": [],
         "images": [],
     }
@@ -75,15 +140,39 @@ def parse_run(run_id: str, modified: int) -> dict:
 
 
 def read_claude_transcript(events: list[dict], run: dict) -> None:
-    workspace, first_moment, report, waiting = "", None, None, {}
+    workspace, session_start, elapsed_offset, last_elapsed, total_duration = "", None, 0.0, 0, 0.0
+    has_duration = False
+    report, waiting = None, {}
     for event in events:
+        if event.get("csai_event") == "session_resumed":
+            mark_report(run, report)
+            report = None
+            waiting.clear()
+            elapsed_offset = float(last_elapsed)
+            session_start = None
+            run["steps"].append({
+                "kind": "session",
+                "at": last_elapsed,
+                "session": event.get("session", 2),
+                "fresh_context": bool(event.get("fresh_context")),
+                "timestamp": event.get("timestamp", ""),
+            })
+            continue
         moment = parse_moment(event.get("timestamp"))
-        first_moment = first_moment or moment
-        elapsed = round((moment - first_moment).total_seconds()) if moment else None
+        if moment is not None:
+            session_start = session_start or moment
+            elapsed = round(elapsed_offset + (moment - session_start).total_seconds())
+            last_elapsed = elapsed
+        else:
+            elapsed = last_elapsed
         if event.get("subtype") == "init":
             workspace = event["cwd"]
         if event.get("type") == "result":
-            run["duration_seconds"] = round(event["duration_ms"] / 1000)
+            dur = event.get("duration_ms")
+            if dur is not None:
+                total_duration += dur / 1000.0
+                has_duration = True
+                run["duration_seconds"] = round(total_duration)
             report = event.get("result")
         for block in message_blocks(event):
             if block["type"] == "text" and block["text"].strip():
@@ -94,6 +183,8 @@ def read_claude_transcript(events: list[dict], run: dict) -> None:
                 run["steps"].append(step)
             if block["type"] == "tool_result" and block["tool_use_id"] in waiting:
                 attach_result(waiting.pop(block["tool_use_id"]), block, run)
+    if not has_duration:
+        run["duration_seconds"] = None
     mark_report(run, report)
 
 
@@ -104,17 +195,59 @@ def mark_report(run: dict, report: str | None) -> None:
 
 
 def read_agy_transcript(events: list[dict], run: dict, folder: Path) -> None:
-    workspace, elapsed_total, last_at, report = "", 0.0, 0, None
+    workspace, elapsed_total, session_elapsed, last_at = "", 0.0, 0.0, 0
+    total_duration = 0.0
+    has_duration = False
+    seen_convs: set[str] = set()
+    report = None
     counted_steps, text_buffers, tool_steps = set(), {}, {}
 
+    def flush_agy_session(final_report: str | None) -> None:
+        for text in text_buffers.values():
+            if text.strip():
+                run["steps"].append({"kind": "note", "at": last_at, "text": text})
+        text_buffers.clear()
+        if final_report and final_report.strip():
+            notes = [step for step in run["steps"] if step["kind"] == "note"]
+            if notes and final_report.strip().endswith(notes[-1]["text"].strip()):
+                notes[-1]["kind"] = "report"
+            else:
+                final_at = round(total_duration) if has_duration else last_at
+                run["steps"].append({"kind": "report", "at": final_at, "text": final_report})
+
     for event in events:
+        if event.get("csai_event") == "session_resumed":
+            flush_agy_session(report)
+            report = None
+            session_elapsed = 0.0
+            counted_steps.clear()
+            tool_steps.clear()
+            run["steps"].append({
+                "kind": "session",
+                "at": last_at,
+                "session": event.get("session", 2),
+                "fresh_context": bool(event.get("fresh_context")),
+                "timestamp": event.get("timestamp", ""),
+            })
+            continue
+
         kind = event.get("event")
         if kind == "init":
             workspace = event["init"].get("cwd", "")
         elif kind == "result":
             result = event["result"]
+            conv_id = result.get("conversation_id") or ""
             if result.get("duration_seconds") is not None:
-                run["duration_seconds"] = round(float(result["duration_seconds"]))
+                # agy reports cumulative wall time since conversation creation on resumed
+                # conversations, which includes any multi-hour pause between sessions.
+                if conv_id and conv_id in seen_convs:
+                    total_duration += session_elapsed
+                else:
+                    total_duration += float(result["duration_seconds"])
+                if conv_id:
+                    seen_convs.add(conv_id)
+                has_duration = True
+                run["duration_seconds"] = round(total_duration)
             report = result.get("response")
         elif kind == "step_update":
             update = event["step_update"]
@@ -122,7 +255,9 @@ def read_agy_transcript(events: list[dict], run: dict, folder: Path) -> None:
             done = update.get("state") == "DONE"
             if done and step_index not in counted_steps:
                 counted_steps.add(step_index)
-                elapsed_total += float(update.get("duration_seconds") or 0)
+                step_dur = float(update.get("duration_seconds") or 0)
+                elapsed_total += step_dur
+                session_elapsed += step_dur
             at = round(elapsed_total)
             last_at = at
 
@@ -144,17 +279,7 @@ def read_agy_transcript(events: list[dict], run: dict, folder: Path) -> None:
                 existing.clear()
                 existing.update(agy_tool_step(update, workspace, folder, run, at, done, prior_images))
 
-    for text in text_buffers.values():
-        if text.strip():
-            run["steps"].append({"kind": "note", "at": last_at, "text": text})
-
-    if report and report.strip():
-        notes = [step for step in run["steps"] if step["kind"] == "note"]
-        if notes and report.strip().endswith(notes[-1]["text"].strip()):
-            notes[-1]["kind"] = "report"
-        else:
-            final_at = run["duration_seconds"] if run["duration_seconds"] is not None else last_at
-            run["steps"].append({"kind": "report", "at": final_at, "text": report})
+    flush_agy_session(report)
 
 
 def agy_tool_step(
@@ -181,6 +306,7 @@ def agy_tool_step(
             images = attach_workspace_image(rel_name, raw_path, workspace, folder, run)
         return {
             "kind": "file", "action": action, "name": rel_name,
+            "is_note_file": is_note_path(rel_name),
             "written": params.get("Content") or params.get("Replacement"),
             "at": at, "output": output, "failed": failed, "images": images,
         }
@@ -292,10 +418,12 @@ def tool_step(block: dict, workspace: str) -> dict:
     if block["name"] == "Bash":
         commands = split_commands(given.get("command", ""), workspace)
         return {"kind": "command", "commands": commands, "category": command_category(commands)}
+    rel_name = given.get("file_path", "").removeprefix(workspace + "/")
     return {
         "kind": "file",
         "action": block["name"],
-        "name": given.get("file_path", "").removeprefix(workspace + "/"),
+        "name": rel_name,
+        "is_note_file": is_note_path(rel_name),
         "written": given.get("content") or given.get("new_string"),
     }
 
@@ -343,7 +471,7 @@ def attach_result(step: dict, block: dict, run: dict) -> None:
 
 
 @lru_cache(maxsize=256)
-def thumbnail(run_id: str, index: int, modified: int) -> bytes:
+def thumbnail(run_id: str, index: int, modified: tuple[int, int]) -> bytes:
     picture = Image.open(io.BytesIO(parse_run(run_id, modified)["images"][index][1])).convert("RGB")
     small = io.BytesIO()
     ImageOps.fit(picture, (THUMBNAIL_PIXELS, THUMBNAIL_PIXELS)).save(small, "JPEG", quality=82)
@@ -357,6 +485,8 @@ def run_summary(run: dict) -> dict:
         "started": run["started"],
         "title": run["title"],
         "population": run["city"].get("population"),
+        "notes_count": len(run.get("notes_files") or []),
+        "sessions_count": run.get("sessions_count", 1),
         "thumbnail": f"/thumbnails/{run['id']}/{last_image}" if last_image >= 0 else None,
     }
 
@@ -371,6 +501,8 @@ def run_page(run: dict) -> dict:
 
 def still_running(run: dict) -> bool:
     last_written = (RUNS / run["id"] / "transcript.jsonl").stat().st_mtime
+    if (LIVE_RUNS / run["id"]).is_dir():
+        return time.time() - last_written < QUIET_SECONDS
     return run["duration_seconds"] is None and time.time() - last_written < QUIET_SECONDS
 
 
@@ -393,7 +525,7 @@ class Viewer(BaseHTTPRequestHandler):
             elif parts[0] == "images":
                 self.reply(*run["images"][index])
             else:
-                modified = (RUNS / parts[1] / "transcript.jsonl").stat().st_mtime_ns
+                modified = run_mtime_key(parts[1])
                 self.reply("image/jpeg", thumbnail(parts[1], index, modified))
         else:
             self.send_error(404)

@@ -28,7 +28,12 @@ RUNS = REPOSITORY / "runs"
 LIVE_RUNS = Path("/private/tmp/agent-runs")
 GAME_CLI = REPOSITORY / "harness" / "csai.py"
 START_MAP = "start-map.png"
+NOTES_DIR_NAME = "notes"
 BRIEFING_AT_DRY_RUN = "(the start-of-run briefing is read from the game when the run starts)"
+DEFAULT_RESUME_MESSAGE = (
+    "Session resumed after a pause. Check your notes/ folder and current city state, "
+    "then continue working toward your goal."
+)
 
 
 class GameNotReady(Exception):
@@ -46,6 +51,10 @@ class RunFolders:
         return self.live / "workspace"
 
     @property
+    def notes(self) -> Path:
+        return self.workspace / NOTES_DIR_NAME
+
+    @property
     def game_state(self) -> Path:
         return self.live / "game-state"
 
@@ -54,22 +63,77 @@ class RunFolders:
         return self.live / "csai"
 
     def keep_workspace(self) -> None:
-        shutil.move(self.workspace, self.logs / "workspace")
-        shutil.rmtree(self.live)
+        archived_workspace = self.logs / "workspace"
+        if archived_workspace.exists():
+            shutil.rmtree(archived_workspace)
+        if self.workspace.exists():
+            shutil.move(self.workspace, archived_workspace)
+        archived_state = self.logs / "game-state"
+        if archived_state.exists():
+            shutil.rmtree(archived_state)
+        if self.game_state.exists():
+            shutil.move(self.game_state, archived_state)
+        if self.live.exists():
+            shutil.rmtree(self.live)
 
     def discard(self) -> None:
-        shutil.rmtree(self.logs)
-        shutil.rmtree(self.live)
+        if self.logs.exists():
+            shutil.rmtree(self.logs)
+        if self.live.exists():
+            shutil.rmtree(self.live)
 
 
 def create_run_folders(agent: AgentCli) -> RunFolders:
     run_id = f"{datetime.now():%Y%m%d-%H%M%S}-{agent.name}"
     folders = RunFolders(run_id=run_id, logs=RUNS / run_id, live=LIVE_RUNS / run_id)
     folders.logs.mkdir(parents=True)
-    folders.workspace.mkdir(parents=True)
+    folders.notes.mkdir(parents=True)
     folders.game_state.mkdir(parents=True)
     stage_csai_client(folders.csai_client)
     return folders
+
+
+def resolve_run_folder(reference: str) -> Path:
+    candidate = Path(reference)
+    if candidate.is_dir() and (candidate / "run.json").is_file():
+        return candidate.resolve()
+    by_id = RUNS / reference
+    if by_id.is_dir() and (by_id / "run.json").is_file():
+        return by_id.resolve()
+    raise GameNotReady(f"run '{reference}' not found (expected a run id or path containing run.json)")
+
+
+def restore_run_folders(run_logs: Path, *, dry_run: bool = False) -> RunFolders:
+    run_id = run_logs.name
+    folders = RunFolders(run_id=run_id, logs=run_logs, live=LIVE_RUNS / run_id)
+    if dry_run:
+        return folders
+    if folders.live.exists():
+        shutil.rmtree(folders.live)
+    folders.live.mkdir(parents=True)
+    archived_workspace = run_logs / "workspace"
+    if archived_workspace.exists():
+        shutil.move(archived_workspace, folders.workspace)
+    else:
+        folders.workspace.mkdir(parents=True)
+    folders.notes.mkdir(parents=True, exist_ok=True)
+    archived_state = run_logs / "game-state"
+    if archived_state.exists():
+        shutil.move(archived_state, folders.game_state)
+    else:
+        folders.game_state.mkdir(parents=True)
+    stage_csai_client(folders.csai_client)
+    return folders
+
+
+def list_notes_files(notes_dir: Path) -> list[str]:
+    if not notes_dir.is_dir():
+        return []
+    return sorted(
+        str(path.relative_to(notes_dir))
+        for path in notes_dir.rglob("*")
+        if path.is_file() and not any(part.startswith(".") for part in path.relative_to(notes_dir).parts)
+    )
 
 
 def briefing(folders: RunFolders) -> str:
@@ -79,7 +143,26 @@ def briefing(folders: RunFolders) -> str:
         "START OF GAME. The city is loaded and paused.",
         stats,
         f"The start map is saved as {START_MAP}.\n{overview}",
+        f"Your persistent notes folder for this run is `{NOTES_DIR_NAME}/`.",
     ])
+
+
+def resume_briefing(folders: RunFolders, details: dict, message: str, *, fresh_context: bool) -> str:
+    stats = run_game_cli(folders, "stats")
+    note_files = list_notes_files(folders.notes)
+    if note_files:
+        notes_summary = "Files currently in `notes/`: " + ", ".join(note_files)
+    else:
+        notes_summary = "No files in `notes/` yet."
+
+    header = "SESSION RESUMED (fresh context — read your `notes/` folder to recover your plans)." if fresh_context else "SESSION RESUMED."
+    parts = [header, stats, notes_summary]
+    if fresh_context:
+        original_goal = details.get("task", "").split("\n---\n")[-1].strip()
+        if original_goal:
+            parts.append(f"Original task:\n{original_goal}")
+    parts.append(message)
+    return "\n\n".join(parts)
 
 
 def run_game_cli(folders: RunFolders, *arguments: str) -> str:
@@ -120,26 +203,173 @@ def sandbox_command(
     )
 
 
-def run_agent(agent: AgentCli, run: AgentRun, folders: RunFolders) -> int:
-    container_name = f"csai-{folders.run_id}"
+def load_run_details(run_folder: Path) -> dict:
+    return json.loads((run_folder / "run.json").read_text())
+
+
+def save_run_details(run_folder: Path, details: dict) -> None:
+    (run_folder / "run.json").write_text(json.dumps(details, indent=2))
+
+
+def record_initial(run_folder: Path, agent: AgentCli, run: AgentRun, command: list[str], container_name: str) -> dict:
+    now = datetime.now().isoformat(timespec="seconds")
+    details = {
+        "agent": agent.name,
+        "started": now,
+        "max_turns": run.max_turns,
+        "model": run.model or agent.model,
+        "container": container_name,
+        "task": run.task,
+        "system_prompt": run.system_prompt,
+        "command": command,
+        "session_id": None,
+        "sessions": [
+            {
+                "index": 1,
+                "started": now,
+                "container": container_name,
+                "command": command,
+                "fresh_context": False,
+                "resumed_from": None,
+                "session_id": None,
+            }
+        ],
+    }
+    save_run_details(run_folder, details)
+    return details
+
+
+def record_resume(
+    run_folder: Path,
+    details: dict,
+    command: list[str],
+    container_name: str,
+    *,
+    fresh_context: bool,
+    resumed_from: str | None,
+    prompt: str,
+) -> tuple[dict, int]:
+    now = datetime.now().isoformat(timespec="seconds")
+    sessions = details.setdefault("sessions", [
+        {
+            "index": 1,
+            "started": details.get("started", now),
+            "container": details.get("container"),
+            "command": details.get("command"),
+            "fresh_context": False,
+            "resumed_from": None,
+            "session_id": details.get("session_id"),
+        }
+    ])
+    session_index = len(sessions) + 1
+    sessions.append({
+        "index": session_index,
+        "started": now,
+        "container": container_name,
+        "command": command,
+        "fresh_context": fresh_context,
+        "resumed_from": resumed_from,
+        "session_id": resumed_from,
+        "prompt": prompt,
+    })
+    details["container"] = container_name
+    details["command"] = command
+    save_run_details(run_folder, details)
+    return details, session_index
+
+
+def update_session_id(run_folder: Path, details: dict, sid: str) -> None:
+    if details.get("session_id") == sid and details.get("sessions") and details["sessions"][-1].get("session_id") == sid:
+        return
+    details["session_id"] = sid
+    if details.get("sessions"):
+        details["sessions"][-1]["session_id"] = sid
+    save_run_details(run_folder, details)
+
+
+def record_session_end(run_folder: Path, details: dict, exit_code: int) -> None:
+    now = datetime.now().isoformat(timespec="seconds")
+    if details.get("sessions"):
+        details["sessions"][-1]["ended"] = now
+        details["sessions"][-1]["exit_code"] = exit_code
+    save_run_details(run_folder, details)
+
+
+def run_agent(
+    agent: AgentCli,
+    run: AgentRun,
+    folders: RunFolders,
+    *,
+    resuming: bool = False,
+    existing_details: dict | None = None,
+    fresh_context: bool = False,
+) -> int:
+    session_num = len((existing_details or {}).get("sessions") or [1]) + 1 if resuming else 1
+    container_name = f"csai-{folders.run_id}-s{session_num}" if resuming else f"csai-{folders.run_id}"
     with GameBridge() as bridge:
         command = sandbox_command(agent, run, folders, bridge.host, bridge.port, container_name)
-        record(folders.logs, agent, run, agent.command(run), container_name)
-        with (folders.logs / "transcript.jsonl").open("w") as transcript, (folders.logs / "stderr.log").open("w") as errors:
+        if resuming:
+            assert existing_details is not None
+            details, session_index = record_resume(
+                folders.logs,
+                existing_details,
+                agent.command(run),
+                container_name,
+                fresh_context=fresh_context,
+                resumed_from=run.resume_session_id,
+                prompt=run.task,
+            )
+            transcript_mode = "a"
+        else:
+            details = record_initial(folders.logs, agent, run, agent.command(run), container_name)
+            session_index = 1
+            transcript_mode = "w"
+
+        transcript_path = folders.logs / "transcript.jsonl"
+        stderr_path = folders.logs / "stderr.log"
+        with transcript_path.open(transcript_mode) as transcript, stderr_path.open(transcript_mode) as errors:
+            if resuming:
+                marker = {
+                    "csai_event": "session_resumed",
+                    "session": session_index,
+                    "timestamp": datetime.now().astimezone().isoformat(timespec="seconds"),
+                    "fresh_context": fresh_context,
+                    "resumed_from": run.resume_session_id,
+                    "prompt": run.task,
+                }
+                transcript.write(json.dumps(marker) + "\n")
+                transcript.flush()
             process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors, text=True)
+            exit_code = 1
             try:
                 assert process.stdout is not None
                 for number, line in enumerate(process.stdout):
                     transcript.write(line)
                     transcript.flush()
                     if number == 0 and stop_if_exposed(agent, line, process, container_name):
-                        return 1
+                        exit_code = 1
+                        return exit_code
+                    capture_session_id(agent, line, folders.logs, details)
                     show_progress(agent, line)
-                return process.wait()
+                exit_code = process.wait()
+                return exit_code
             except KeyboardInterrupt:
                 kill_container(container_name)
                 process.kill()
+                exit_code = 130
                 raise
+            finally:
+                record_session_end(folders.logs, details, exit_code)
+
+
+def capture_session_id(agent: AgentCli, line: str, run_folder: Path, details: dict) -> None:
+    try:
+        event = json.loads(line)
+    except json.JSONDecodeError:
+        return
+    if isinstance(event, dict):
+        if sid := agent.session_id(event):
+            update_session_id(run_folder, details, sid)
 
 
 def stop_if_exposed(agent: AgentCli, first_line: str, process: subprocess.Popen, container_name: str) -> bool:
@@ -160,30 +390,15 @@ def stop_if_exposed(agent: AgentCli, first_line: str, process: subprocess.Popen,
     return True
 
 
-def record(run_folder: Path, agent: AgentCli, run: AgentRun, command: list[str], container_name: str) -> None:
-    details = {
-        "agent": agent.name,
-        "started": datetime.now().isoformat(timespec="seconds"),
-        "max_turns": run.max_turns,
-        "model": run.model or agent.model,
-        "container": container_name,
-        "task": run.task,
-        "system_prompt": run.system_prompt,
-        "command": command,
-    }
-    (run_folder / "run.json").write_text(json.dumps(details, indent=2))
-
-
 def record_bailout_if_offered(folders: RunFolders) -> None:
     bailout_path = folders.game_state / BAILOUT_FILE
     if not bailout_path.exists():
         return
     bailout = json.loads(bailout_path.read_text())
-    run_file = folders.logs / "run.json"
-    details = json.loads(run_file.read_text())
+    details = load_run_details(folders.logs)
     details["ended"] = "bailout"
     details["bailout"] = bailout
-    run_file.write_text(json.dumps(details, indent=2))
+    save_run_details(folders.logs, details)
     print(f"Run ended: the game offered a bailout on {bailout['date']}.", flush=True)
 
 
@@ -204,12 +419,86 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--system-prompt", type=Path, default=PROMPTS / "system.md", help="file added to the agent's own system prompt")
     parser.add_argument("--model", help="model for the agent CLI to use; its own default if left out")
     parser.add_argument("--max-turns", type=int, help="stop after this many turns; no limit if left out")
+    parser.add_argument("--resume", metavar="RUN", help="resume an existing run by run id or path, keeping its workspace, notes/ and game state")
+    parser.add_argument("--message", help="follow-up prompt when using --resume (default asks the agent to check notes/ and continue)")
+    parser.add_argument("--fresh-context", action="store_true", help="with --resume, start a new conversation while keeping the same notes/ folder and run logs")
     parser.add_argument("--dry-run", action="store_true", help="print the command instead of starting the agent")
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.fresh_context and not args.resume:
+        parser.error("--fresh-context can only be used with --resume")
+    if args.message and not args.resume:
+        parser.error("--message can only be used with --resume")
+    return args
+
+
+def run_resumed(arguments: argparse.Namespace) -> int:
+    try:
+        run_logs = resolve_run_folder(arguments.resume)
+    except GameNotReady as problem:
+        print(f"Can't resume: {problem}", file=sys.stderr)
+        return 1
+
+    details = load_run_details(run_logs)
+    if details.get("ended") == "bailout" or (run_logs / "game-state" / BAILOUT_FILE).exists():
+        print("Can't resume: this run already ended with a bailout.", file=sys.stderr)
+        return 1
+
+    agent_name = details.get("agent")
+    if agent_name not in AGENTS:
+        print(f"Can't resume: unknown agent '{agent_name}' in {run_logs / 'run.json'}.", file=sys.stderr)
+        return 1
+    agent = AGENTS[agent_name]
+
+    if not arguments.dry_run:
+        if problem := missing_sandbox():
+            print(f"Can't resume {agent.name}: {problem}", file=sys.stderr)
+            return 1
+        if missing := agent.missing_setup():
+            print(f"Can't resume {agent.name}: {missing}", file=sys.stderr)
+            return 1
+
+    prior_sid = details.get("session_id")
+    use_fresh = arguments.fresh_context or not prior_sid
+    if not arguments.fresh_context and not prior_sid:
+        print("Note: no prior CLI session ID was recorded for this run; resuming with a fresh context and the existing notes/ folder.", flush=True)
+
+    folders = restore_run_folders(run_logs, dry_run=arguments.dry_run)
+    message = arguments.message or DEFAULT_RESUME_MESSAGE
+    try:
+        prompt = message if arguments.dry_run else resume_briefing(folders, details, message, fresh_context=use_fresh)
+    except GameNotReady as problem:
+        print(f"Can't resume: {problem}", file=sys.stderr)
+        if not arguments.dry_run:
+            folders.keep_workspace()
+        return 1
+
+    run = AgentRun(
+        task=prompt,
+        system_prompt=details.get("system_prompt") or arguments.system_prompt.read_text(),
+        workspace=folders.workspace,
+        max_turns=arguments.max_turns,
+        model=arguments.model or details.get("model"),
+        resume_session_id=None if use_fresh else prior_sid,
+    )
+    if arguments.dry_run:
+        command = sandbox_command(agent, run, folders, "<gateway>", 47800, f"csai-{folders.run_id}-resume")
+        print(shlex.join(command))
+        return 0
+
+    mode_note = "fresh context" if use_fresh else f"session {prior_sid}"
+    print(f"Resuming {agent.name} ({mode_note}); logs in {folders.logs}", flush=True)
+    try:
+        return run_agent(agent, run, folders, resuming=True, existing_details=details, fresh_context=use_fresh)
+    finally:
+        record_bailout_if_offered(folders)
+        folders.keep_workspace()
 
 
 def main() -> int:
     arguments = parse_arguments()
+    if arguments.resume:
+        return run_resumed(arguments)
+
     agent = AGENTS[arguments.agent]
     if not arguments.dry_run:
         if problem := missing_sandbox():

@@ -18,6 +18,7 @@
   --road-fill: #4b4e57; --lane: #efeadf; --hero-sky: linear-gradient(#dce9f0, #f4f1ea 62%); --hero-ink: #23262b;
   --c-road: #6d727d; --c-zone: #57a94a; --c-building: #e2603a; --c-look: #3f8fdc; --c-time: #8a6fd8;
   --c-check: #1f9e94; --c-learn: #9a968c; --c-other: #9a968c; --c-note: #23262b; --c-file: #9a968c;
+  --c-journal: #d4891a; --c-session: #3f8fdc;
   --c-report: #57a94a; --c-milestone: #e0a21c; --badge-ink: #ffffff;
   --m-ground: #c3d3a8; --m-pavement: #d9d7cf; --m-road: #666a72; --m-lane: #ecebe4; --m-shadow: rgba(40, 36, 28, .16); --m-render: none;
 }
@@ -28,6 +29,7 @@
   --road-fill: #0b0d11; --lane: #6b7280; --hero-sky: linear-gradient(#0b0e13, #14171c 62%); --hero-ink: #f3f1ea;
   --c-road: #aab3c2; --c-zone: #62c26a; --c-building: #f07a4a; --c-look: #5aa6ea; --c-time: #a78ee6;
   --c-check: #45c2b6; --c-learn: #8a8f99; --c-other: #8a8f99; --c-note: #eceae4; --c-file: #8a8f99;
+  --c-journal: #f2b441; --c-session: #5aa6ea;
   --c-report: #62c26a; --c-milestone: #f2c14e; --badge-ink: #14171c;
   --m-ground: #1c2a23; --m-pavement: #262b33; --m-road: #0d0f13; --m-lane: #4f5562; --m-shadow: rgba(0, 0, 0, .32); --m-render: brightness(.6) saturate(.8);
 }
@@ -73,9 +75,22 @@ h1 { font-weight: 800; font-size: 28px; line-height: 1.2; margin: 0 0 14px; max-
 .column { position: relative; max-width: 980px; margin: 0 auto; padding: 1px 44px 140px; }
 .column::before { content: ""; position: absolute; top: 0; bottom: 156px; left: 103px; width: 14px; border-radius: 0 0 7px 7px; background: repeating-linear-gradient(var(--lane) 0 9px, transparent 9px 22px) center / 2px 100% no-repeat, var(--road-fill); }
 .prompt { position: relative; margin: 0 0 30px 96px; }
-.prompt[hidden] { display: none; }
+.prompt[hidden], .notes-drawer[hidden] { display: none; }
+.notes-drawer { position: relative; margin: 0 0 30px 96px; display: grid; gap: 14px; }
+.note-doc { padding: 14px 20px 16px; border-left: 4px solid var(--c-journal); }
+.note-doc .doc-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+.note-doc .doc-path { font: 800 13.5px var(--mono); color: var(--c-journal); }
+.note-doc .report { border: 0; padding: 0; background: none; }
+.journal { padding: 10px 18px 14px; border-left: 4px solid var(--c-journal); }
+.journal .doc-head { display: flex; gap: 10px; align-items: baseline; margin-bottom: 6px; }
+.journal .doc-path { font: 800 12.5px var(--mono); color: var(--c-journal); }
+.journal .report { border: 0; padding: 0; background: none; }
+.session-banner { display: inline-flex; gap: 10px; align-items: baseline; padding: 6px 16px; border-radius: 999px; font-weight: 800; font-size: 13.5px; color: var(--badge-ink); background: var(--c-session); }
+.session-banner span { opacity: .82; font-weight: 700; }
 .hud { position: sticky; top: 12px; z-index: 5; display: flex; align-items: center; gap: 8px; padding: 8px; margin: 26px 0 30px; }
-.hud > button { margin-left: auto; padding: 5px 10px; }
+.hud .hud-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.hud .hud-actions button { padding: 5px 10px; }
+.hud .hud-actions button.active { color: var(--ink); background: var(--block); border-radius: 999px; }
 .gauge { display: flex; align-items: center; white-space: nowrap; gap: 7px; padding: 5px 12px 5px 6px; border-radius: 999px; background: var(--block); font-weight: 800; font-variant-numeric: tabular-nums; }
 .gauge .dot { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--cat); color: var(--badge-ink); }
 .gauge svg { width: 14px; height: 14px; }
@@ -173,13 +188,15 @@ const ICONS = {
   other: '<path d="M5 8l4 4-4 4M12 17h7"/>',
   note: '<path d="M4 5h16v11H10l-5 4v-4H4V5Z"/>',
   file: '<path d="M6 3h8l4 4v14H6V3Zm8 0v4h4"/>',
+  journal: '<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 0-3 3V4Zm4 4h6M9 12h6"/>',
+  session: '<path d="M4 12a8 8 0 0 1 13.6-5.7L20 8.5M20 4v4.5h-4.5M20 12a8 8 0 0 1-13.6 5.7L4 15.5M4 20v-4.5h4.5"/>',
   milestone: '<path fill="currentColor" d="m12 3 2.7 5.6 6.1.8-4.5 4.3 1.1 6.1L12 17l-5.4 2.8 1.1-6.1L3.2 9.4l6.1-.8L12 3Z"/>',
   report: '<path d="M6 21V4h12l-2.5 4 2.5 4H6"/>',
   population: '<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 5a3 3 0 0 1 0 6M18 14c1.8.8 3 2.7 3 5"/>',
   money: '<circle cx="12" cy="12" r="8"/><path d="M14.5 9.5a3 3 0 1 0 0 5M12 6.5v11"/>',
   date: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/>',
 }
-const BADGE_NAMES = { road: "Roads, pipes and power lines", zone: "Zoning", building: "Buildings", look: "Looking", time: "Time passing", check: "Checking the city", learn: "Reading the manual", other: "Other", note: "Agent's note", file: "File", milestone: "Milestone", report: "Final report" }
+const BADGE_NAMES = { road: "Roads, pipes and power lines", zone: "Zoning", building: "Buildings", look: "Looking", time: "Time passing", check: "Checking the city", learn: "Reading the manual", other: "Other", note: "Agent's note", file: "File", journal: "Strategy note (notes/)", session: "Session resumed", milestone: "Milestone", report: "Final report" }
 const GAUGES = [["population", "zone"], ["money", "milestone"], ["date", "look"]]
 
 function make(tag, className, text) {
@@ -545,6 +562,11 @@ function stepBody(step) {
     const banner = body.appendChild(make("div", "milestone", step.name))
     banner.append(make("span", "", `+${step.reward}`))
   }
+  if (step.kind === "session") {
+    const label = step.fresh_context ? `Session ${step.session} resumed (fresh context)` : `Session ${step.session} resumed`
+    const banner = body.appendChild(make("div", "session-banner", label))
+    if (step.timestamp) banner.append(make("span", "", day(step.timestamp, false)))
+  }
   if (step.kind === "command") {
     const commands = make("pre", "commands")
     for (const command of step.commands) commands.append(make("div", "", command))
@@ -559,21 +581,37 @@ function stepBody(step) {
       frame.append(make("div", "label", step.name))
       frame.onclick = () => openPicture(source)
     }
-    if (!pictures.length) body.append(make("div", "label", `${step.action} ${step.name}`))
-    const text = step.written || (pictures.length ? "" : step.output)
-    if (text && text.trim()) body.append(textBlock(text, step.failed))
+    const isJournalWrite = step.is_note_file && (step.action === "Write" || step.action === "Edit") && step.written
+    if (isJournalWrite) {
+      const card = body.appendChild(make("div", "journal panel"))
+      const head = card.appendChild(make("div", "doc-head"))
+      head.append(make("span", "doc-path", step.name), make("span", "label", step.action === "Edit" ? "updated note" : "wrote note"))
+      card.append(prose(step.written))
+    } else {
+      if (!pictures.length) body.append(make("div", "label", `${step.action} ${step.name}`))
+      const text = step.written || (pictures.length ? "" : step.output)
+      if (text && text.trim()) body.append(textBlock(text, step.failed))
+    }
   }
   return body
 }
 
 function badgeName(step) {
   if (step.kind === "command") return step.category
-  if (step.kind === "file") return (step.images || []).length ? "look" : "file"
+  if (step.kind === "file") {
+    if ((step.images || []).length) return "look"
+    if (step.is_note_file && (step.action === "Write" || step.action === "Edit")) return "journal"
+    return "file"
+  }
   return step.kind
 }
 
 function inStory(step) {
-  return step.kind !== "command" && !(step.kind === "file" && !(step.images || []).length)
+  if (step.kind === "file") {
+    if ((step.images || []).length) return true
+    return Boolean(step.is_note_file && (step.action === "Write" || step.action === "Edit") && step.written)
+  }
+  return step.kind !== "command"
 }
 
 function took(run) {
@@ -610,10 +648,27 @@ function hero(run) {
   }
   fact("Took", took(run))
   facts.lastChild.lastChild.id = "took"
+  if ((run.sessions_count || 1) > 1) {
+    fact("Sessions", `${run.sessions_count} sessions`)
+  }
   return banner
 }
 
-function headUpDisplay(prompt) {
+function renderNotesDrawer(drawer, notesFiles) {
+  drawer.replaceChildren()
+  if (!notesFiles || !notesFiles.length) {
+    drawer.append(make("div", "note-doc panel", "No files in notes/ for this run."))
+    return
+  }
+  for (const file of notesFiles) {
+    const card = drawer.appendChild(make("div", "note-doc panel"))
+    const head = card.appendChild(make("div", "doc-head"))
+    head.append(make("span", "doc-path", `notes/${file.path}`), make("span", "label", file.updated ? day(file.updated, false) : ""))
+    card.append(prose(file.content))
+  }
+}
+
+function headUpDisplay(prompt, notesDrawer, notesCount) {
   const bar = make("div", "hud panel")
   for (const [name, colour] of GAUGES) {
     const gauge = bar.appendChild(make("div", "gauge"))
@@ -623,8 +678,20 @@ function headUpDisplay(prompt) {
     dot.append(icon(name))
     gauge.appendChild(make("span", "", "–")).dataset.gauge = name
   }
-  const reveal = bar.appendChild(make("button", "", "Prompt"))
-  reveal.onclick = () => { prompt.hidden = !prompt.hidden }
+  const actions = bar.appendChild(make("div", "hud-actions"))
+  const notesBtn = actions.appendChild(make("button", "", `Notes (${notesCount})`))
+  notesBtn.id = "notes-toggle"
+  notesBtn.onclick = () => {
+    notesDrawer.hidden = !notesDrawer.hidden
+    notesBtn.classList.toggle("active", !notesDrawer.hidden)
+    if (!notesDrawer.hidden) { prompt.hidden = true; promptBtn.classList.remove("active") }
+  }
+  const promptBtn = actions.appendChild(make("button", "", "Prompt"))
+  promptBtn.onclick = () => {
+    prompt.hidden = !prompt.hidden
+    promptBtn.classList.toggle("active", !prompt.hidden)
+    if (!prompt.hidden) { notesDrawer.hidden = true; notesBtn.classList.remove("active") }
+  }
   const mode = bar.appendChild(make("div", "switch"))
   for (const [name, label] of [["story", "Story"], ["everything", "Everything"]]) {
     const choice = mode.appendChild(make("button", "", label))
@@ -697,17 +764,21 @@ function stayAtEnd(timeline) {
   for (const picture of timeline.querySelectorAll("img")) if (!picture.complete) picture.addEventListener("load", toEnd, { once: true })
 }
 
-function follow(shown, timeline) {
+function follow(shown, timeline, notesDrawer) {
   setTimeout(async () => {
     if (!timeline.isConnected) return
     const run = await (await fetch(`/api/runs/${shown.id}`)).json()
     if (!timeline.isConnected) return
     const atEnd = innerHeight + scrollY >= document.documentElement.scrollHeight - NEAR_END
     showSteps(timeline, run.steps)
+    const files = run.notes_files || []
+    renderNotesDrawer(notesDrawer, files)
+    const notesBtn = document.getElementById("notes-toggle")
+    if (notesBtn) notesBtn.textContent = `Notes (${files.length})`
     document.getElementById("took").textContent = took(run)
     if (landmarkCount(run) !== landmarkCount(shown)) showCity(run)
     if (atEnd) stayAtEnd(timeline)
-    if (run.live) follow(run, timeline)
+    if (run.live) follow(run, timeline, notesDrawer)
   }, FOLLOW_MS)
 }
 
@@ -720,13 +791,17 @@ async function showRun(id) {
   const prompt = textBlock([run.task, run.system_prompt].filter(Boolean).join("\n\n———\n\n"), false, false)
   prompt.className = "prompt"
   prompt.hidden = true
-  column.append(headUpDisplay(prompt), prompt)
+  const notesFiles = run.notes_files || []
+  const notesDrawer = make("div", "notes-drawer")
+  notesDrawer.hidden = true
+  renderNotesDrawer(notesDrawer, notesFiles)
+  column.append(headUpDisplay(prompt, notesDrawer, notesFiles.length), notesDrawer, prompt)
   const timeline = column.appendChild(make("div", "timeline"))
   timeline.appendChild(make("div", "car")).append(drawing('<svg viewBox="0 0 12 24"><rect class="shell" width="12" height="24" rx="4"/><rect class="glass" x="2" y="5" width="8" height="4.5" rx="1.5"/><rect class="glass" x="2.5" y="16.5" width="7" height="3" rx="1.2"/></svg>'))
   for (const link of document.querySelectorAll("nav a")) link.classList.toggle("open", link.hash === "#" + id)
   window.scrollTo(0, 0)
   showSteps(timeline, run.steps)
-  if (run.live) follow(run, timeline)
+  if (run.live) follow(run, timeline, notesDrawer)
 }
 
 async function start() {
