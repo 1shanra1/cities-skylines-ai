@@ -157,6 +157,12 @@ def add_action_commands(commands) -> None:
     empty_target.add_argument("--building", type=int, metavar="ID", help="landfill or cemetery building id")
     add_point_arg(empty_target, "--at", "ground point on the landfill or cemetery")
 
+    intercity = add_command(commands, "allow_intercity_trains", "allow or block regional intercity trains at a passenger train station", ALLOW_INTERCITY_TRAINS_GUIDE)
+    intercity.add_argument("state", choices=("on", "off"), help="whether to allow or block outside intercity trains")
+    intercity_target = intercity.add_mutually_exclusive_group(required=True)
+    intercity_target.add_argument("--building", type=int, metavar="ID", help="passenger train station building id")
+    add_point_arg(intercity_target, "--at", "ground point on the passenger train station")
+
     relocate = add_command(commands, "relocate_building", "move a service building to a new spot (20%% of build cost)", RELOCATE_BUILDING_GUIDE)
     relocate_target = relocate.add_mutually_exclusive_group(required=True)
     relocate_target.add_argument("--building", type=int, metavar="ID", help="service building id to relocate")
@@ -793,6 +799,24 @@ Choose the building by id or ground point:
 Examples:
   csai empty_building start --building 512
   csai empty_building stop --building 512"""
+
+
+ALLOW_INTERCITY_TRAINS_GUIDE = """\
+Allow or block outside regional intercity trains at a Passenger Train Station,
+matching the 'Allow Intercity Trains' checkbox in the station's info window.
+
+Every Passenger Train Station starts with intercity trains allowed. Turning
+intercity trains off on inner-city commuter stations keeps regional trains from
+outside connections at designated gateway terminals instead of clogging local
+commuter rail.
+
+Choose the station by id or ground point:
+  --building ID  a specific passenger train station id
+  --at X Z       ground point on the passenger train station
+
+Examples:
+  csai allow_intercity_trains off --building 4120
+  csai allow_intercity_trains on --at 400 200"""
 
 
 RELOCATE_BUILDING_GUIDE = """\

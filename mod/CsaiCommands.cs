@@ -824,6 +824,18 @@ namespace CitiesSkylinesAI
             return CsaiSimulationThread.Run(() => CsaiBuildingActions.RelocateFrom(from, to, rotation, previewOnly));
         }
 
+        public static string AllowIntercityTrainsById(int id, bool allow)
+        {
+            if (id <= 0 || id > ushort.MaxValue)
+                return CsaiJson.Ok("found", false);
+            return CsaiSimulationThread.Run(() => CsaiBuildingActions.AllowIntercityTrainsById((ushort)id, allow));
+        }
+
+        public static string AllowIntercityTrainsAt(Vector2 at, bool allow)
+        {
+            return CsaiSimulationThread.Run(() => CsaiBuildingActions.AllowIntercityTrainsAt(at, allow));
+        }
+
         private static string FormatBulldoze(BulldozeOutcome outcome, bool previewOnly)
         {
             return CsaiJson.Ok(

@@ -409,8 +409,10 @@ namespace CitiesSkylinesAI
             bool isPlayerBuilding = ai is PlayerBuildingAI;
 
             bool canBeEmptied = ai.CanBeEmptied();
-            bool emptying = (data.m_flags & global::Building.Flags.Downgrading) != 0;
+            bool emptying = canBeEmptied && (data.m_flags & global::Building.Flags.Downgrading) != 0;
             bool canToggleEmptying = canBeEmptied && ai.CanBeEmptied(id, ref data);
+            bool supportsIntercityTrains = CsaiBuildingActions.SupportsIntercityTrains(ai);
+            bool allowIntercityTrains = supportsIntercityTrains && (data.m_flags & global::Building.Flags.Downgrading) == 0;
 
             string relocateTooltipKey = "";
             bool canBeRelocated = isPlayerBuilding && !collapsed && !onFire
@@ -441,6 +443,8 @@ namespace CitiesSkylinesAI
                 "can_be_emptied", canBeEmptied,
                 "emptying", emptying,
                 "can_toggle_emptying", canToggleEmptying,
+                "supports_intercity_trains", supportsIntercityTrains,
+                "allow_intercity_trains", allowIntercityTrains,
                 "can_be_relocated", canBeRelocated,
                 "relocate_cost_cents", relocateCostCents,
                 "relocate_reason", relocateReason,

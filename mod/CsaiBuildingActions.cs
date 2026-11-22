@@ -37,6 +37,67 @@ namespace CitiesSkylinesAI
             return RelocateTarget(CsaiTargets.At(from, TargetLayer.Surface), to, rotation, previewOnly);
         }
 
+        public static string AllowIntercityTrainsById(ushort id, bool allow)
+        {
+            return AllowIntercityTrainsTarget(CsaiTargets.Building(id), allow);
+        }
+
+        public static string AllowIntercityTrainsAt(Vector2 spot, bool allow)
+        {
+            return AllowIntercityTrainsTarget(CsaiTargets.At(spot, TargetLayer.Surface), allow);
+        }
+
+        public static bool SupportsIntercityTrains(BuildingAI ai)
+        {
+            TransportStationAI station = ai as TransportStationAI;
+            if (station == null)
+                return false;
+            TransportInfo primary = station.GetTransportLineInfo();
+            TransportInfo secondary = station.GetSecondaryTransportLineInfo();
+            return (primary != null && primary.m_class.m_subService == ItemClass.SubService.PublicTransportTrain)
+                || (secondary != null && secondary.m_class.m_subService == ItemClass.SubService.PublicTransportTrain);
+        }
+
+        private static string AllowIntercityTrainsTarget(ResolvedTarget target, bool allow)
+        {
+            if (!target.Found)
+                return CsaiJson.Ok("found", false);
+            if (target.Kind != "building")
+                throw new ArgumentException(NotABuildingError(target, "configured for intercity trains"));
+
+            ushort id = target.Id;
+            BuildingManager buildings = Singleton<BuildingManager>.instance;
+            Building data = buildings.m_buildings.m_buffer[id];
+            string name = buildings.GetBuildingName(id, InstanceID.Empty) ?? data.Info.GetLocalizedTitle();
+            BuildingAI ai = data.Info.m_buildingAI;
+
+            if (target.Untouchable || !SupportsIntercityTrains(ai))
+                throw new ArgumentException($"{name} (building {id}) does not have an Allow Intercity Trains toggle (only passenger train stations do)");
+            if ((data.m_flags & Building.Flags.Collapsed) != 0)
+                throw new InvalidOperationException($"{name} (building {id}) is collapsed and cannot be updated");
+            if (data.m_fireIntensity > 0)
+                throw new InvalidOperationException($"{name} (building {id}) is on fire and cannot be updated");
+
+            bool wasAllowed = (data.m_flags & Building.Flags.Downgrading) == 0;
+            if (wasAllowed != allow)
+                ai.SetEmptying(id, ref buildings.m_buildings.m_buffer[id], !allow);
+
+            bool nowAllowed = (buildings.m_buildings.m_buffer[id].m_flags & Building.Flags.Downgrading) == 0;
+            bool enabled = buildings.m_buildings.m_buffer[id].m_productionRate != 0;
+            string status = (ai.GetLocalizedStatus(id, ref buildings.m_buildings.m_buffer[id]) ?? "").Trim();
+
+            return CsaiJson.Ok(
+                "found", true,
+                "id", (int)id,
+                "name", name,
+                "x", (double)data.m_position.x,
+                "z", (double)data.m_position.z,
+                "was_allowed", wasAllowed,
+                "allowed", nowAllowed,
+                "enabled", enabled,
+                "status", status);
+        }
+
         private static string RelocateTarget(ResolvedTarget target, Vector2 to, float? rotation, bool previewOnly)
         {
             if (!target.Found)

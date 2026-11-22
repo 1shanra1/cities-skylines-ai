@@ -1164,6 +1164,30 @@ def empty_building(arguments: argparse.Namespace) -> str:
     return "\n".join(lines)
 
 
+def allow_intercity_trains(arguments: argparse.Namespace) -> str:
+    if arguments.at:
+        answer = send("allow_intercity_trains_at", *arguments.at, arguments.state)
+    else:
+        answer = send("allow_intercity_trains_id", arguments.building, arguments.state)
+    if not answer["found"]:
+        if arguments.building is not None:
+            raise GameError(f"There is no building {arguments.building}.")
+        raise GameError(f"No building found at {format_point(*arguments.at)}.")
+    target = f"{answer['name']} (building {answer['id']}) at {format_point(answer['x'], answer['z'])}"
+    if answer["was_allowed"] == answer["allowed"]:
+        state = "already allows intercity trains" if answer["allowed"] else "already blocks intercity trains"
+        lines = [f"{target} {state}."]
+    elif answer["allowed"]:
+        lines = [f"Enabled intercity trains at {target}."]
+    else:
+        lines = [f"Disabled intercity trains at {target}."]
+    if answer["status"]:
+        lines.append(f"Status: {answer['status']}")
+    if not answer["enabled"]:
+        lines.append("Note: this station is currently turned off.")
+    return "\n".join(lines)
+
+
 def relocate_building(arguments: argparse.Namespace) -> str:
     rotation = "auto" if arguments.rotation is None else game_rotation(arguments.rotation)
     mode = "preview" if arguments.preview else "relocate"
@@ -1228,6 +1252,7 @@ COMMANDS = {
     "place_building": place_building,
     "switch_building": switch_building,
     "empty_building": empty_building,
+    "allow_intercity_trains": allow_intercity_trains,
     "relocate_building": relocate_building,
     "bulldoze": bulldoze,
     "zone_types": zone_types,

@@ -179,6 +179,12 @@ namespace CitiesSkylinesAI
                 to: arguments.Point(2),
                 rotation: arguments.Text(4) == "auto" ? (float?)null : arguments.Number(4),
                 previewOnly: arguments.Flag(5, "preview", "relocate")) },
+            { "allow_intercity_trains_id", arguments => CsaiCommands.AllowIntercityTrainsById(
+                id: arguments.Integer(0),
+                allow: arguments.Flag(1, "on", "off")) },
+            { "allow_intercity_trains_at", arguments => CsaiCommands.AllowIntercityTrainsAt(
+                at: arguments.Point(0),
+                allow: arguments.Flag(2, "on", "off")) },
         };
 
         private const int PortAttempts = 25;

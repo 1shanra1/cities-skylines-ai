@@ -49,6 +49,8 @@ def format_service_building(answer: dict) -> str:
             lines.append(f"Turned on: {'yes' if answer['enabled'] else 'no'}")
             if answer["can_be_emptied"]:
                 lines.append(format_emptying(answer))
+            if answer.get("supports_intercity_trains"):
+                lines.append(f"Allow intercity trains: {'yes' if answer['allow_intercity_trains'] else 'no'}")
             lines.append(format_relocation(answer))
 
     if answer["stats"]:
