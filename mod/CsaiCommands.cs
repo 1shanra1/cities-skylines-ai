@@ -489,27 +489,96 @@ namespace CitiesSkylinesAI
             });
         }
 
-        public static string Look(CameraView view, int pixels, string path, string overlayName, string tabName)
+        public static string Look(
+            CameraView view,
+            int pixels,
+            string path,
+            string overlayName,
+            string tabName,
+            string targetKind = "",
+            string targetA = "",
+            string targetB = "")
         {
             if (view.Width <= 0)
                 return CsaiJson.Error("width must be greater than 0");
             if (view.Tilt <= 0 || view.Tilt > 90)
                 return CsaiJson.Error("tilt must be above 0 and at most 90 degrees");
+            bool hasTarget = !string.IsNullOrEmpty(targetKind);
             string viewTitle = "";
             string tabTitle = "";
+            RouteTargetPlan targetPlan = default;
+            RouteTraceScope traceScope = null;
+
             if (string.Equals(overlayName, "zones", StringComparison.OrdinalIgnoreCase))
             {
+                if (hasTarget)
+                    return CsaiJson.Error("route targets can only be used with --view traffic_routes");
                 view.RenderZones = true;
             }
             else if (!string.IsNullOrEmpty(overlayName) && !string.Equals(overlayName, "plain", StringComparison.OrdinalIgnoreCase))
             {
-                ResolvedInfoView resolved = CsaiSimulationThread.Run(() => CsaiInfoViews.Resolve(overlayName, tabName));
+                string effectiveTab = tabName;
+                if (hasTarget && string.IsNullOrEmpty(effectiveTab))
+                    effectiveTab = "routes";
+                ResolvedInfoView resolved = CsaiSimulationThread.Run(() => CsaiInfoViews.Resolve(overlayName, effectiveTab));
+                if (hasTarget && (resolved.View.Mode != InfoManager.InfoMode.TrafficRoutes || resolved.SubMode != InfoManager.SubInfoMode.Default))
+                    return CsaiJson.Error("route targets can only be used with --view traffic_routes (tab 'routes')");
                 view.InfoMode = resolved.View.Mode;
                 view.InfoSubMode = resolved.SubMode;
                 viewTitle = resolved.View.Title();
                 tabTitle = resolved.TabTitle;
+
+                if (hasTarget)
+                {
+                    targetPlan = CsaiSimulationThread.Run(() => CsaiTrafficRoutes.Resolve(targetKind, targetA, targetB));
+                    if (!targetPlan.Found)
+                        return CsaiJson.Error(targetPlan.Error);
+                    traceScope = CsaiSimulationThread.Run(() => CsaiTrafficRoutes.BeginTrace(targetPlan.Instance));
+                }
             }
-            CsaiMainThread.RunOverFrames(CsaiScreenshot.Capture(view, pixels, path));
+            else if (hasTarget)
+            {
+                return CsaiJson.Error("route targets can only be used with --view traffic_routes");
+            }
+
+            try
+            {
+                CsaiMainThread.RunOverFrames(CsaiScreenshot.Capture(view, pixels, path));
+            }
+            finally
+            {
+                if (traceScope != null)
+                {
+                    CsaiSimulationThread.Run(() =>
+                    {
+                        CsaiTrafficRoutes.EndTrace(traceScope);
+                        return 0;
+                    });
+                }
+            }
+
+            if (hasTarget)
+            {
+                RouteTraceCounts c = traceScope.Counts;
+                return CsaiJson.Ok(
+                    "path", path,
+                    "pixels", pixels,
+                    "view_title", viewTitle,
+                    "tab_title", tabTitle,
+                    "target_kind", targetPlan.Kind,
+                    "target_id", (int)targetPlan.Id,
+                    "target_name", targetPlan.Name,
+                    "target_street", targetPlan.Street,
+                    "target_x", (double)targetPlan.Position.x,
+                    "target_z", (double)targetPlan.Position.z,
+                    "route_total", c.Total,
+                    "route_capped", c.Capped,
+                    "route_pedestrians", c.Pedestrians,
+                    "route_private", c.PrivateVehicles,
+                    "route_transit", c.PublicTransport,
+                    "route_trucks", c.Trucks,
+                    "route_services", c.CityServiceVehicles);
+            }
             return CsaiJson.Ok("path", path, "pixels", pixels, "view_title", viewTitle, "tab_title", tabTitle);
         }
 

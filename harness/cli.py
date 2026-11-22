@@ -38,6 +38,10 @@ def add_view_commands(commands) -> None:
     overlays.add_argument("--zones", action="store_true", help="show the zone grid, as the game does while zoning")
     overlays.add_argument("--view", metavar="NAME", help="show one of the game's info views (csai info lists them)")
     view.add_argument("--tab", metavar="TAB", help="sub-tab for a tabbed --view, for example 'deathcare' or 'high_school'")
+    route_target = view.add_mutually_exclusive_group()
+    route_target.add_argument("--target-segment", type=int, metavar="ID", help="with --view traffic_routes, trace traffic routes passing through this road segment")
+    route_target.add_argument("--target-building", type=int, metavar="ID", help="with --view traffic_routes, trace traffic routes heading to this building")
+    add_point_arg(route_target, "--target-at", "with --view traffic_routes, trace traffic routes through the road or building at this point")
 
     lookup = add_command(commands, "find", "list the networks and junctions in an area", FIND_GUIDE)
     add_area_args(lookup)
@@ -207,8 +211,22 @@ def validate_arguments(parser: argparse.ArgumentParser, arguments: argparse.Name
             parser.error("--stop-sign requires --segment SEG_ID")
         if arguments.segment is not None and arguments.stop_sign is None:
             parser.error("--segment can only be used with --stop-sign")
-    if arguments.command == "look" and arguments.tab and not arguments.view:
-        parser.error("--tab can only be used with --view")
+    if arguments.command == "look":
+        if arguments.tab and not arguments.view:
+            parser.error("--tab can only be used with --view")
+        has_target = (
+            arguments.target_segment is not None
+            or arguments.target_building is not None
+            or arguments.target_at is not None
+        )
+        if has_target:
+            norm_view = (arguments.view or "").strip().lower().replace(" ", "_").replace("-", "_")
+            if norm_view != "traffic_routes":
+                parser.error("--target-segment, --target-building and --target-at can only be used with --view traffic_routes")
+            if arguments.tab:
+                norm_tab = arguments.tab.strip().lower().replace(" ", "_").replace("-", "_")
+                if norm_tab != "routes":
+                    parser.error("route targets require the 'routes' tab on --view traffic_routes")
     if arguments.command == "info" and arguments.guide and not arguments.view:
         parser.error("--guide requires a view name")
     if arguments.command == "build_network":
@@ -617,6 +635,10 @@ Choose what the picture shows:
                    and whether it is unlocked.
   --tab TAB        sub-tab for a tabbed --view (for example deathcare on
                    health, or high_school on education)
+  --target-segment ID | --target-building ID | --target-at X Z
+                   with --view traffic_routes, select a road segment or
+                   building to trace colored origin-to-destination route arrows
+                   passing through it (automatically selects the 'routes' tab)
 Pictures with --zones or --view carry a legend strip below the map when the
 view has one.
 
@@ -628,6 +650,7 @@ Examples:
   csai look --centre 0 0 --width 1920
   csai look --centre 400 -150 --width 200
   csai look --centre 400 -150 --width 600 --view electricity
+  csai look --centre 400 -150 --width 800 --view traffic_routes --target-segment 1684
   csai look --centre 400 -150 --width 300 --tilt 40 --rotation 90"""
 
 

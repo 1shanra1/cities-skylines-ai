@@ -446,17 +446,68 @@ def network_end(
     return line + "."
 
 
-def capture(image: Path, area: GroundArea, rotation: float, tilt: float, pixels: int, overlay: str = PLAIN, tab: str = "") -> dict:
-    return send("look", area.centre_x, area.centre_z, area.width, rotation, tilt, pixels, image, overlay, tab,
+def capture(
+    image: Path,
+    area: GroundArea,
+    rotation: float,
+    tilt: float,
+    pixels: int,
+    overlay: str = PLAIN,
+    tab: str = "",
+    target: tuple[str, str, str] = ("", "", ""),
+) -> dict:
+    return send("look", area.centre_x, area.centre_z, area.width, rotation, tilt, pixels, image, overlay, tab, *target,
                 reply_timeout=SCREENSHOT_REPLY_TIMEOUT_SECONDS)
+
+
+def route_target_of(arguments: argparse.Namespace) -> tuple[str, str, str]:
+    if arguments.target_segment is not None:
+        return ("segment", str(arguments.target_segment), "")
+    if arguments.target_building is not None:
+        return ("building", str(arguments.target_building), "")
+    if arguments.target_at is not None:
+        return ("at", str(arguments.target_at[0]), str(arguments.target_at[1]))
+    return ("", "", "")
+
+
+def format_route_trace(answer: dict) -> str:
+    kind = answer["target_kind"]
+    target_id = answer["target_id"]
+    name = answer["target_name"]
+    street = answer.get("target_street") or ""
+    where = format_point(answer["target_x"], answer["target_z"])
+    if kind == "segment":
+        detail = f"segment {target_id}, {street}" if street else f"segment {target_id}"
+        target_label = f"{name} ({detail}) at {where}"
+    else:
+        target_label = f"{name} (building {target_id}) at {where}"
+
+    total = answer["route_total"]
+    if total == 0:
+        return f"Tracing traffic routes through {target_label}: 0 active routes right now."
+
+    categories = [
+        ("private vehicle", "private vehicles", answer["route_private"]),
+        ("truck", "trucks", answer["route_trucks"]),
+        ("city service vehicle", "city service vehicles", answer["route_services"]),
+        ("public transport", "public transport", answer["route_transit"]),
+        ("pedestrian", "pedestrians", answer["route_pedestrians"]),
+    ]
+    parts = [f"{count} {singular if count == 1 else plural}" for singular, plural, count in categories if count > 0]
+    breakdown = f" ({', '.join(parts)})" if parts else ""
+    if answer.get("route_capped"):
+        return f"Tracing traffic routes through {target_label}: {total}+ active routes (game cap {total} shown{breakdown})."
+    noun = "route" if total == 1 else "routes"
+    return f"Tracing traffic routes through {target_label}: {total} active {noun}{breakdown}."
 
 
 def look(arguments: argparse.Namespace) -> str:
     image = arguments.out.resolve()
     area = GroundArea(*arguments.centre, arguments.width)
     overlay = overlay_of(arguments)
-    tab = arguments.tab or ""
-    answer = capture(image, area, rotation=arguments.rotation, tilt=arguments.tilt, pixels=arguments.pixels, overlay=overlay, tab=tab)
+    target = route_target_of(arguments)
+    tab = arguments.tab or ("routes" if target[0] else "")
+    answer = capture(image, area, rotation=arguments.rotation, tilt=arguments.tilt, pixels=arguments.pixels, overlay=overlay, tab=tab, target=target)
     lines = [f"Saved {image} ({arguments.pixels} × {arguments.pixels} pixels)."]
     if arguments.tilt == STRAIGHT_DOWN and arguments.rotation == FACING_POSITIVE_Z:
         lines.append(f"It looks straight down on x {area.min_x:.0f} to {area.max_x:.0f} and z {area.min_z:.0f} to {area.max_z:.0f}. Up in the image is +z and right is +x.")
@@ -481,6 +532,10 @@ def look(arguments: argparse.Namespace) -> str:
                          f"A strip below the map, {height - arguments.pixels} pixels high, shows the view's legend.")
         else:
             lines.append(f"It shows the game's {label} info view.")
+        if target[0]:
+            lines.append(format_route_trace(answer))
+        elif answer.get("view_title") == "Traffic Routes" and answer.get("tab_title") == "Routes":
+            lines.append("No target selected. Pass --target-segment ID, --target-building ID, or --target-at X Z to trace traffic routes through a road or building.")
     return "\n".join(lines)
 
 
