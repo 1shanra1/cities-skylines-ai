@@ -46,6 +46,13 @@ namespace CitiesSkylinesAI
                 throw error;
         }
 
+        public static void Post(IEnumerator routine)
+        {
+            IEnumerator wrapped = GuardFireAndForget(routine);
+            lock (s_waiting)
+                s_waiting.Enqueue(wrapped);
+        }
+
         private void Update()
         {
             lock (s_waiting)
@@ -87,6 +94,26 @@ namespace CitiesSkylinesAI
                     Debug.LogException(e);
                 }
                 onFinished();
+            }
+        }
+
+        private static IEnumerator GuardFireAndForget(IEnumerator routine)
+        {
+            while (true)
+            {
+                object step;
+                try
+                {
+                    if (!routine.MoveNext())
+                        yield break;
+                    step = routine.Current;
+                }
+                catch (Exception e)
+                {
+                    Debug.LogException(e);
+                    yield break;
+                }
+                yield return step;
             }
         }
     }

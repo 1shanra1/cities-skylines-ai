@@ -24,6 +24,7 @@ from cinema import (
 from csai import BAILOUT_FILE, MOD_HOST_VARIABLE, MOD_PORT_VARIABLE
 from export_metrics import upsert_run
 from problems import STATE_FOLDER_VARIABLE
+from saves import SaveError, default_run_save_name, load_save_and_wait, save_city
 from telemetry import TelemetryRecorder
 from sandbox import (
     CONTAINER_CSAI_DIR,
@@ -633,6 +634,27 @@ def finalize_telemetry(folders: RunFolders, telemetry: TelemetryRecorder | None)
         print(f"Skipped evals.db update: {exc}", file=sys.stderr, flush=True)
 
 
+def finalize_auto_save(folders: RunFolders, *, enabled: bool) -> None:
+    if not enabled:
+        return
+    try:
+        wait_for_game_stats(folders, wait_seconds=30.0)
+    except GameNotReady:
+        return
+    try:
+        details = load_run_details(folders.logs)
+        model = details.get("model")
+        save_name = default_run_save_name(folders.run_id, model)
+        res = save_city(save_name, archive_to=folders.logs / "final-city.crp")
+        details["saved_city"] = res.get("save_name")
+        details["saved_city_path"] = res.get("path")
+        save_run_details(folders.logs, details)
+        mb = int(res.get("size_bytes") or 0) / (1024 * 1024)
+        print(f"Auto-saved finished city: {res.get('save_name')} ({mb:.1f} MB) + final-city.crp", flush=True)
+    except SaveError as exc:
+        print(f"Skipped auto-save: {exc}", file=sys.stderr, flush=True)
+
+
 def finalize_cinema(
     folders: RunFolders,
     evolution: EvolutionRecorder | None,
@@ -782,6 +804,8 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--message", help="follow-up prompt when using --resume (default asks the agent to check notes/ and continue)")
     parser.add_argument("--fresh-context", action="store_true", help="with --resume, start a new conversation while keeping the same notes/ folder and run logs")
     parser.add_argument("--no-cinema", action="store_true", help="disable automatic neutral evolution timelapse and end-of-run 3D walkthrough video")
+    parser.add_argument("--load-save", metavar="SAVE", help="reload this Cities: Skylines save before starting the run (for reproducible batch evals)")
+    parser.add_argument("--no-auto-save", action="store_true", help="disable automatic end-of-run city .crp save")
     parser.add_argument("--dry-run", action="store_true", help="print the command instead of starting the agent")
     args = parser.parse_args()
     if args.duration_minutes is not None and args.duration_minutes <= 0:
@@ -875,6 +899,7 @@ def run_resumed(arguments: argparse.Namespace) -> int:
         record_bailout_if_offered(folders)
         finalize_telemetry(folders, telemetry)
         if not interrupted:
+            finalize_auto_save(folders, enabled=not arguments.no_auto_save)
             finalize_cinema(folders, evolution, telemetry)
         folders.keep_workspace()
 
@@ -891,6 +916,19 @@ def main() -> int:
             return 1
         if missing := agent.missing_setup():
             print(f"Can't start {agent.name}: {missing}", file=sys.stderr)
+            return 1
+
+    if not arguments.dry_run and arguments.load_save:
+        print(f"Loading benchmark save '{arguments.load_save}'...", flush=True)
+        try:
+            loaded = load_save_and_wait(arguments.load_save)
+            st = loaded["stats"]
+            print(
+                f"Loaded '{loaded['loaded']}' ({st.get('date')}, pop {st.get('population')}, paused={st.get('paused')})",
+                flush=True,
+            )
+        except SaveError as exc:
+            print(f"Can't load save '{arguments.load_save}': {exc}", file=sys.stderr)
             return 1
 
     folders = create_run_folders(agent)
@@ -940,6 +978,7 @@ def main() -> int:
         record_bailout_if_offered(folders)
         finalize_telemetry(folders, telemetry)
         if not interrupted:
+            finalize_auto_save(folders, enabled=not arguments.no_auto_save)
             finalize_cinema(folders, evolution, telemetry)
         folders.keep_workspace()
 

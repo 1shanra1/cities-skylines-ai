@@ -24,6 +24,7 @@ HOST_ONLY_MODULES = {
     "export_metrics.py",
     "run_agent.py",
     "sandbox.py",
+    "saves.py",
     "telemetry.py",
     "view_runs.py",
 }
@@ -33,6 +34,9 @@ HOST_ONLY_BRIDGE_COMMANDS = {
     b"cinema_shot",
     b"cinema_tour",
     b"city_bounds",
+    b"list_saves",
+    b"save_city",
+    b"load_save",
 }
 
 
