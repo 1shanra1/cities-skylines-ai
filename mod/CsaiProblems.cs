@@ -87,7 +87,12 @@ namespace CitiesSkylinesAI
                 if ((node.m_flags & NetNode.Flags.Created) == 0 || node.Info == null)
                     continue;
                 foreach (string[] problem in Described(node.m_problems, null))
-                    rows.Add(Row("junction", id, CsaiNetworkNames.Of(node.Info), node.m_position.x, node.m_position.z, StreetOf(node.GetSegment(0)), problem));
+                {
+                    string location = node.m_transportLine != 0
+                        ? $"{Singleton<TransportManager>.instance.GetLineName(node.m_transportLine)} (line {node.m_transportLine})"
+                        : StreetOf(node.GetSegment(0));
+                    rows.Add(Row("junction", id, CsaiNetworkNames.Of(node.Info), node.m_position.x, node.m_position.z, location, problem));
+                }
             }
         }
 

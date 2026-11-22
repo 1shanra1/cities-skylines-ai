@@ -173,6 +173,7 @@ namespace CitiesSkylinesAI
 
         internal static void ResolvePathsSynchronously(TransportManager tm, ushort lineId, int stopCount)
         {
+            FlushNetUpdatesForLine(ref tm.m_lines.m_buffer[lineId]);
             PathManager paths = Singleton<PathManager>.instance;
             int maxPasses = Math.Max(4, stopCount + 4);
             for (int pass = 0; pass < maxPasses; pass++)
@@ -188,20 +189,84 @@ namespace CitiesSkylinesAI
             RefreshStopNodes(ref tm.m_lines.m_buffer[lineId]);
         }
 
+        private static void FlushNetUpdatesForLine(ref TransportLine line)
+        {
+            NetManager networks = Singleton<NetManager>.instance;
+            List<ushort> nodes = new List<ushort>();
+            List<ushort> segs = new List<ushort>();
+            ushort first = line.m_stops;
+            ushort current = first;
+            int guard = 0;
+            while (current != 0 && guard++ < 256)
+            {
+                nodes.Add(current);
+                ushort segId = TransportLine.GetNextSegment(current);
+                if (segId != 0)
+                    segs.Add(segId);
+                ushort next = TransportLine.GetNextStop(current);
+                if (next == 0 || next == first)
+                    break;
+                current = next;
+            }
+
+            foreach (ushort n in nodes)
+                networks.m_nodes.m_buffer[n].CalculateNode(n);
+            foreach (ushort s in segs)
+                networks.m_segments.m_buffer[s].CalculateSegment(s);
+            foreach (ushort s in segs)
+            {
+                networks.m_segments.m_buffer[s].UpdateBounds(s);
+                networks.m_segments.m_buffer[s].UpdateLanes(s, loading: false);
+            }
+            foreach (ushort n in nodes)
+            {
+                networks.m_nodes.m_buffer[n].UpdateBounds(n);
+                networks.m_nodes.m_buffer[n].UpdateLaneConnection(n);
+            }
+            foreach (ushort n in nodes)
+            {
+                networks.m_updatedNodes[n >> 6] &= ~(1uL << (n & 63));
+                networks.UpdateNodeRenderer(n, updateGroup: true);
+            }
+            foreach (ushort s in segs)
+            {
+                networks.m_updatedSegments[s >> 6] &= ~(1uL << (s & 63));
+                networks.UpdateSegmentRenderer(s, updateGroup: true);
+            }
+        }
+
         private static void RefreshStopNodes(ref TransportLine line)
         {
             NetManager networks = Singleton<NetManager>.instance;
             ushort first = line.m_stops;
             ushort current = first;
             int guard = 0;
+            bool allOk = line.Complete;
             while (current != 0 && guard++ < 256)
             {
                 ushort segId = TransportLine.GetNextSegment(current);
-                if (segId != 0)
+                if (segId == 0)
                 {
-                    NetInfo segInfo = networks.m_segments.m_buffer[segId].Info;
+                    allOk = false;
+                }
+                else
+                {
+                    NetSegment seg = networks.m_segments.m_buffer[segId];
+                    if ((seg.m_flags & NetSegment.Flags.PathFailed) != 0 || seg.m_path == 0)
+                        allOk = false;
+                    NetInfo segInfo = seg.Info;
                     if (segInfo != null && segInfo.m_netAI != null)
                         segInfo.m_netAI.UpdateSegment(segId, ref networks.m_segments.m_buffer[segId]);
+                    if ((seg.m_flags & NetSegment.Flags.PathFailed) == 0 && seg.m_path != 0)
+                    {
+                        Notification.ProblemStruct oldSp = networks.m_segments.m_buffer[segId].m_problems;
+                        Notification.ProblemStruct newSp = Notification.RemoveProblems(oldSp, Notification.Problem1.LineNotConnected);
+                        if (newSp != oldSp)
+                        {
+                            networks.m_segments.m_buffer[segId].m_problems = newSp;
+                            networks.UpdateSegmentNotifications(segId, oldSp, newSp);
+                        }
+                    }
                 }
                 ushort next = TransportLine.GetNextStop(current);
                 if (next == 0 || next == first)
@@ -215,6 +280,16 @@ namespace CitiesSkylinesAI
                 NetInfo info = networks.m_nodes.m_buffer[current].Info;
                 if (info != null && info.m_netAI != null)
                     info.m_netAI.UpdateNode(current, ref networks.m_nodes.m_buffer[current]);
+                if (allOk)
+                {
+                    Notification.ProblemStruct oldP = networks.m_nodes.m_buffer[current].m_problems;
+                    Notification.ProblemStruct newP = Notification.RemoveProblems(oldP, Notification.Problem1.LineNotConnected);
+                    if (newP != oldP)
+                    {
+                        networks.m_nodes.m_buffer[current].m_problems = newP;
+                        networks.UpdateNodeNotifications(current, oldP, newP);
+                    }
+                }
                 ushort next = TransportLine.GetNextStop(current);
                 if (next == 0 || next == first)
                     break;
@@ -799,6 +874,285 @@ namespace CitiesSkylinesAI
             while (routine.MoveNext())
             {
             }
+        }
+
+        public static string DeleteLine(ushort lineId)
+        {
+            TransportManager tm = Singleton<TransportManager>.instance;
+            if (lineId == 0 || lineId >= tm.m_lines.m_size)
+                return CsaiJson.Ok("found", false);
+
+            TransportLine line = tm.m_lines.m_buffer[lineId];
+            if (!CsaiTransit.IsPlayerLine(ref line))
+                return CsaiJson.Ok("found", false);
+
+            string name = tm.GetLineName(lineId);
+            string mode = CsaiTransit.ModeSlug(line.Info.m_transportType);
+            int stops = line.CountStops(lineId);
+            int vehicles = line.CountVehicles(lineId);
+            tm.ReleaseLine(lineId);
+
+            return CsaiJson.Ok(
+                "found", true,
+                "deleted", true,
+                "line_id", (int)lineId,
+                "name", name,
+                "mode", mode,
+                "stops", stops,
+                "vehicles", vehicles);
+        }
+
+        public static string EditLine(
+            ushort lineId,
+            string newName,
+            string newColor,
+            int? newBudget,
+            string newSchedule,
+            string stopAction,
+            int stopIndex,
+            Vector2? stopPoint)
+        {
+            TransportManager tm = Singleton<TransportManager>.instance;
+            if (lineId == 0 || lineId >= tm.m_lines.m_size)
+                return CsaiJson.Ok("found", false);
+
+            TransportLine line = tm.m_lines.m_buffer[lineId];
+            if (!CsaiTransit.IsPlayerLine(ref line))
+                return CsaiJson.Ok("found", false);
+
+            if (newBudget.HasValue && (newBudget.Value < MinLineBudget || newBudget.Value > MaxLineBudget))
+                throw new ArgumentException($"budget must be between {MinLineBudget}% and {MaxLineBudget}%");
+
+            bool setSchedule = !string.IsNullOrEmpty(newSchedule);
+            bool activeDay = true;
+            bool activeNight = true;
+            string normalizedSchedule = CsaiTransit.ScheduleLabel(ref line);
+            if (setSchedule)
+                ParseSchedule(newSchedule, out activeDay, out activeNight, out normalizedSchedule);
+
+            Color? parsedColor = string.IsNullOrEmpty(newColor) ? (Color?)null : ParseColor(newColor);
+
+            TransportInfo info = line.Info;
+            TransportInfo.TransportType mode = info.m_transportType;
+            List<string> changes = new List<string>();
+            bool stopsEdited = false;
+
+            if (!string.IsNullOrEmpty(stopAction))
+            {
+                string action = stopAction.Trim().ToLowerInvariant();
+                int countBefore = tm.m_lines.m_buffer[lineId].CountStops(lineId);
+
+                if (action == "add")
+                {
+                    if (!stopPoint.HasValue)
+                        throw new ArgumentException("add stop requires X Z coordinates");
+                    int insertAt = stopIndex < 0 ? countBefore : stopIndex;
+                    if (insertAt < 0 || insertAt > countBefore)
+                        throw new ArgumentException($"stop index {insertAt} is out of range (valid: 0 to {countBefore})");
+                    if (!TrySnapStop(info, mode, stopPoint.Value, out SnappedStop snapped, out string snapErr))
+                        throw new ArgumentException($"cannot place new stop at ({stopPoint.Value.x:0.0}, {stopPoint.Value.y:0.0}): {snapErr}");
+
+                    // Check against neighboring stops so we don't place an identical duplicate right next to one.
+                    NetManager networks = Singleton<NetManager>.instance;
+                    if (countBefore > 0)
+                    {
+                        ushort prevNode = tm.m_lines.m_buffer[lineId].GetStop((insertAt - 1 + countBefore) % countBefore);
+                        ushort nextNode = tm.m_lines.m_buffer[lineId].GetStop(insertAt % countBefore);
+                        if ((prevNode != 0 && Vector3.Distance(snapped.Position, networks.m_nodes.m_buffer[prevNode].m_position) < 1f)
+                            || (nextNode != 0 && Vector3.Distance(snapped.Position, networks.m_nodes.m_buffer[nextNode].m_position) < 1f))
+                        {
+                            throw new ArgumentException($"new stop snapped to the exact same spot as an adjacent stop ({snapped.Position.x:0.0}, {snapped.Position.z:0.0})");
+                        }
+                    }
+
+                    // For TransportLine.AddStop on a Complete line, index = countBefore wraps to m_stops (same as index = 0/append before m_stops).
+                    int rawIndex = insertAt == countBefore ? -1 : insertAt;
+                    if (!tm.m_lines.m_buffer[lineId].AddStop(lineId, rawIndex, snapped.Position, snapped.FixedPlatform))
+                        throw new InvalidOperationException("the game refused to add that stop");
+
+                    int insertedIdx = insertAt == countBefore ? countBefore : insertAt;
+                    ResolvePathsSynchronously(tm, lineId, countBefore + 1);
+                    List<string> hopErrors = CheckLineHops(lineId, mode);
+                    if (hopErrors.Count > 0)
+                    {
+                        tm.m_lines.m_buffer[lineId].RemoveStop(lineId, insertedIdx);
+                        ResolvePathsSynchronously(tm, lineId, countBefore);
+                        throw new InvalidOperationException("could not add stop (rolled back): " + string.Join("; ", hopErrors.ToArray()));
+                    }
+                    stopsEdited = true;
+                    changes.Add($"added stop {insertedIdx} at ({snapped.Position.x:0.0}, {snapped.Position.z:0.0})");
+                }
+                else if (action == "move")
+                {
+                    if (!stopPoint.HasValue)
+                        throw new ArgumentException("move stop requires X Z coordinates");
+                    if (stopIndex < 0 || stopIndex >= countBefore)
+                        throw new ArgumentException($"stop index {stopIndex} is out of range (valid: 0 to {countBefore - 1})");
+                    if (!TrySnapStop(info, mode, stopPoint.Value, out SnappedStop snapped, out string snapErr))
+                        throw new ArgumentException($"cannot move stop {stopIndex} to ({stopPoint.Value.x:0.0}, {stopPoint.Value.y:0.0}): {snapErr}");
+
+                    if (!tm.m_lines.m_buffer[lineId].MoveStop(lineId, stopIndex, snapped.Position, snapped.FixedPlatform, out Vector3 oldPos))
+                        throw new InvalidOperationException($"the game refused to move stop {stopIndex}");
+
+                    ResolvePathsSynchronously(tm, lineId, countBefore);
+                    List<string> hopErrors = CheckLineHops(lineId, mode);
+                    if (hopErrors.Count > 0)
+                    {
+                        tm.m_lines.m_buffer[lineId].MoveStop(lineId, stopIndex, oldPos, mode == TransportInfo.TransportType.Bus);
+                        ResolvePathsSynchronously(tm, lineId, countBefore);
+                        throw new InvalidOperationException($"could not move stop {stopIndex} (rolled back): " + string.Join("; ", hopErrors.ToArray()));
+                    }
+                    stopsEdited = true;
+                    changes.Add($"moved stop {stopIndex} from ({oldPos.x:0.0}, {oldPos.z:0.0}) to ({snapped.Position.x:0.0}, {snapped.Position.z:0.0})");
+                }
+                else if (action == "remove")
+                {
+                    if (countBefore <= 2)
+                        throw new InvalidOperationException($"line {lineId} only has {countBefore} stops (a loop needs at least 2); use csai delete_transit_line {lineId} to remove the whole line");
+                    if (stopIndex < 0 || stopIndex >= countBefore)
+                        throw new ArgumentException($"stop index {stopIndex} is out of range (valid: 0 to {countBefore - 1})");
+
+                    if (!tm.m_lines.m_buffer[lineId].RemoveStop(lineId, stopIndex, out Vector3 oldPos))
+                        throw new InvalidOperationException($"the game refused to remove stop {stopIndex}");
+
+                    ResolvePathsSynchronously(tm, lineId, countBefore - 1);
+                    List<string> hopErrors = CheckLineHops(lineId, mode);
+                    if (hopErrors.Count > 0)
+                    {
+                        int restoreIdx = stopIndex >= countBefore - 1 ? -1 : stopIndex;
+                        tm.m_lines.m_buffer[lineId].AddStop(lineId, restoreIdx, oldPos, mode == TransportInfo.TransportType.Bus);
+                        ResolvePathsSynchronously(tm, lineId, countBefore);
+                        throw new InvalidOperationException($"could not remove stop {stopIndex} (rolled back): " + string.Join("; ", hopErrors.ToArray()));
+                    }
+                    stopsEdited = true;
+                    changes.Add($"removed stop {stopIndex} at ({oldPos.x:0.0}, {oldPos.z:0.0})");
+                }
+                else
+                {
+                    throw new ArgumentException($"unknown stop edit action '{stopAction}'");
+                }
+            }
+
+            if (newBudget.HasValue)
+            {
+                int prevBudget = tm.m_lines.m_buffer[lineId].m_budget;
+                tm.m_lines.m_buffer[lineId].m_budget = (ushort)newBudget.Value;
+                changes.Add($"budget {prevBudget}% → {newBudget.Value}%");
+            }
+
+            if (setSchedule)
+            {
+                string prevSchedule = CsaiTransit.ScheduleLabel(ref tm.m_lines.m_buffer[lineId]);
+                tm.m_lines.m_buffer[lineId].SetActive(activeDay, activeNight);
+                changes.Add($"schedule {prevSchedule} → {normalizedSchedule}");
+            }
+
+            if (parsedColor.HasValue)
+            {
+                RunSync(tm.SetLineColor(lineId, parsedColor.Value));
+                changes.Add($"color {CsaiTransit.ColorHex(parsedColor.Value)}");
+            }
+
+            if (!string.IsNullOrEmpty(newName))
+            {
+                RunSync(tm.SetLineName(lineId, newName));
+                changes.Add($"name '{newName}'");
+            }
+
+            tm.UpdateLine(lineId);
+            tm.UpdateLinesNow();
+
+            TransportLine updated = tm.m_lines.m_buffer[lineId];
+            float totalLengthM = CsaiTransit.ComputeLineLength(ref updated, out _);
+            int stopCount = updated.CountStops(lineId);
+            int activeVehicles = updated.CountVehicles(lineId);
+            updated.GetActive(out bool isDay, out bool isNight);
+            int targetVehicles = updated.Complete && (isDay || isNight) ? updated.CalculateTargetVehicleCount() : 0;
+            string[] stopRows = stopsEdited ? CollectCurrentStopRows(lineId, mode) : new string[0];
+
+            return CsaiJson.Ok(
+                "found", true,
+                "line_id", (int)lineId,
+                "name", tm.GetLineName(lineId),
+                "mode", CsaiTransit.ModeSlug(mode),
+                "schedule", CsaiTransit.ScheduleLabel(ref updated),
+                "budget_pct", (int)updated.m_budget,
+                "color", CsaiTransit.ColorHex(tm.GetLineColor(lineId)),
+                "length_m", (double)totalLengthM,
+                "stop_count", stopCount,
+                "active_vehicles", activeVehicles,
+                "target_vehicles", targetVehicles,
+                "changes", changes.ToArray(),
+                "stops", stopRows);
+        }
+
+        private static List<string> CheckLineHops(ushort lineId, TransportInfo.TransportType mode)
+        {
+            List<string> errors = new List<string>();
+            NetManager networks = Singleton<NetManager>.instance;
+            TransportLine line = Singleton<TransportManager>.instance.m_lines.m_buffer[lineId];
+            int count = line.CountStops(lineId);
+            ushort first = line.m_stops;
+            ushort current = first;
+            int idx = 0;
+            while (current != 0 && idx < 256)
+            {
+                ushort segId = TransportLine.GetNextSegment(current);
+                bool failed = segId == 0;
+                if (!failed)
+                {
+                    NetSegment seg = networks.m_segments.m_buffer[segId];
+                    failed = (seg.m_flags & NetSegment.Flags.PathFailed) != 0 || seg.m_path == 0;
+                }
+                if (failed)
+                {
+                    int nextIdx = (idx + 1) % Math.Max(1, count);
+                    Vector3 curPos = networks.m_nodes.m_buffer[current].m_position;
+                    ushort nextNode = TransportLine.GetNextStop(current);
+                    Vector3 nextPos = nextNode != 0 ? networks.m_nodes.m_buffer[nextNode].m_position : Vector3.zero;
+                    errors.Add($"no valid {CsaiTransit.ModeSlug(mode)} route from stop {idx} ({curPos.x:0.0}, {curPos.z:0.0}) to stop {nextIdx} ({nextPos.x:0.0}, {nextPos.z:0.0})");
+                }
+                ushort next = TransportLine.GetNextStop(current);
+                idx++;
+                if (next == 0 || next == first)
+                    break;
+                current = next;
+            }
+            return errors;
+        }
+
+        private static string[] CollectCurrentStopRows(ushort lineId, TransportInfo.TransportType mode)
+        {
+            NetManager networks = Singleton<NetManager>.instance;
+            TransportLine line = Singleton<TransportManager>.instance.m_lines.m_buffer[lineId];
+            char sep = CsaiBridgeFormat.Separator;
+            List<string> rows = new List<string>();
+            ushort first = line.m_stops;
+            ushort current = first;
+            int idx = 0;
+            while (current != 0 && idx < 256)
+            {
+                NetNode node = networks.m_nodes.m_buffer[current];
+                ushort segId = TransportLine.GetNextSegment(current);
+                float hopLen = segId != 0 ? networks.m_segments.m_buffer[segId].m_averageLength : 0f;
+                string loc = CsaiTransit.DescribeStopLocation(current, mode, node.m_position);
+                int elev = CsaiNetworkLookup.ElevationOf(node);
+                rows.Add(string.Join(sep.ToString(), new[]
+                {
+                    idx.ToString(CultureInfo.InvariantCulture),
+                    node.m_position.x.ToString("0.0", CultureInfo.InvariantCulture),
+                    node.m_position.z.ToString("0.0", CultureInfo.InvariantCulture),
+                    elev.ToString(CultureInfo.InvariantCulture),
+                    loc,
+                    Mathf.RoundToInt(hopLen).ToString(CultureInfo.InvariantCulture),
+                }));
+                ushort next = TransportLine.GetNextStop(current);
+                idx++;
+                if (next == 0 || next == first)
+                    break;
+                current = next;
+            }
+            return rows.ToArray();
         }
     }
 }

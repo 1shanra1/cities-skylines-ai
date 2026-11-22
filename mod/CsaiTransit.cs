@@ -72,7 +72,8 @@ namespace CitiesSkylinesAI
                 string schedule = ScheduleLabel(ref line);
                 string status = StatusLabel(ref line, hasBrokenHop);
                 int activeVehicles = line.CountVehicles(id);
-                int targetVehicles = line.Complete ? line.CalculateTargetVehicleCount() : 0;
+                line.GetActive(out bool isDay, out bool isNight);
+                int targetVehicles = line.Complete && (isDay || isNight) ? line.CalculateTargetVehicleCount() : 0;
                 int budgetPct = line.m_budget;
                 int residents = (int)line.m_passengers.m_residentPassengers.m_averageCount;
                 int tourists = (int)line.m_passengers.m_touristPassengers.m_averageCount;
@@ -200,7 +201,8 @@ namespace CitiesSkylinesAI
                 totalLengthM = line.m_totalLength;
 
             int activeVehicles = line.CountVehicles(id);
-            int targetVehicles = line.Complete ? line.CalculateTargetVehicleCount() : 0;
+            line.GetActive(out bool isDay, out bool isNight);
+            int targetVehicles = line.Complete && (isDay || isNight) ? line.CalculateTargetVehicleCount() : 0;
             VehiclePassengers(ref line, out int aboard, out int capacity);
 
             string busDepotWarning = "";

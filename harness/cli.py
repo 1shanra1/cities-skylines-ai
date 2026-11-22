@@ -217,6 +217,21 @@ def add_action_commands(commands) -> None:
     create_line.add_argument("--schedule", choices=("24h", "day", "night", "paused"), default="24h", help="when vehicles run (default: 24h)")
     add_preview_arg(create_line, "verify stop snapping, hop routes, length and target vehicles without creating the line")
 
+    set_line = add_command(commands, "set_transit_line", "adjust a transit line's budget, schedule, name, color or stops", SET_TRANSIT_LINE_GUIDE)
+    set_line.add_argument("line_id", type=int, metavar="ID", help="transit line id (from csai transit_lines)")
+    set_line.add_argument("--name", help="new custom name for the line")
+    set_line.add_argument("--color", help="new color (#RRGGBB or red, blue, green, orange, yellow, purple, cyan, teal, pink)")
+    set_line.add_argument("--budget", type=int, metavar="PERCENT", help="per-line vehicle budget percentage from 50 to 500")
+    set_line.add_argument("--schedule", choices=("24h", "day", "night", "paused"), help="when vehicles run (24h, day, night or paused)")
+    stop_ops = set_line.add_mutually_exclusive_group()
+    add_point_arg(stop_ops, "--add-stop", "add a new stop at (X, Z) (use --at-index I to insert before stop I)")
+    stop_ops.add_argument("--move-stop", nargs=3, metavar=("INDEX", "X", "Z"), help="move stop INDEX to new coordinates (X, Z)")
+    stop_ops.add_argument("--remove-stop", type=int, metavar="INDEX", help="remove stop INDEX (line must keep at least 2 stops)")
+    set_line.add_argument("--at-index", type=int, metavar="INDEX", help="with --add-stop, insert before this stop index (default: append at end)")
+
+    del_line = add_command(commands, "delete_transit_line", "delete a bus, metro or passenger train line by id", DELETE_TRANSIT_LINE_GUIDE)
+    del_line.add_argument("line_id", type=int, metavar="ID", help="transit line id to delete (from csai transit_lines)")
+
 
 def validate_arguments(parser: argparse.ArgumentParser, arguments: argparse.Namespace) -> None:
     if arguments.command == "zone":
@@ -261,6 +276,27 @@ def validate_arguments(parser: argparse.ArgumentParser, arguments: argparse.Name
             parser.error("--out can only be used with --preview")
         if (arguments.tilt is not None or arguments.rotation is not None) and arguments.out is None:
             parser.error("--tilt and --rotation can only be used with --preview --out")
+    if arguments.command == "set_transit_line":
+        if arguments.at_index is not None and arguments.add_stop is None:
+            parser.error("--at-index can only be used with --add-stop")
+        if arguments.move_stop is not None:
+            try:
+                int(arguments.move_stop[0])
+                float(arguments.move_stop[1])
+                float(arguments.move_stop[2])
+            except ValueError:
+                parser.error("--move-stop takes INDEX X Z (integer index followed by two coordinates)")
+        has_change = any((
+            arguments.name is not None,
+            arguments.color is not None,
+            arguments.budget is not None,
+            arguments.schedule is not None,
+            arguments.add_stop is not None,
+            arguments.move_stop is not None,
+            arguments.remove_stop is not None,
+        ))
+        if not has_change:
+            parser.error("specify at least one change (--name, --color, --budget, --schedule, --add-stop, --move-stop or --remove-stop)")
 
 
 def add_command(commands, name: str, help: str, description: str | None = None) -> argparse.ArgumentParser:
@@ -816,9 +852,10 @@ Pass two or more stops in travel order with repeated --stop X Z flags:
     in order (for example opposite-side bus stops or intermediate stations).
 
 How stops snap:
-  bus    snaps to the sidewalk lane on the road segment at or near (X, Z); the
-         side of the road closest to (X, Z) chooses travel direction. Requires
-         an active Bus Depot on the road network to spawn buses.
+  bus    snaps laterally to the closer sidewalk (choosing travel direction) and
+         longitudinally to the road segment midpoint (one stop per side per
+         segment). Requires an active Bus Depot on the road network to spawn
+         buses.
   metro  snaps to the Metro Station building at or near (X, Z) and picks the
          underground/surface track platform automatically.
   train  snaps to the Passenger Train Station building at or near (X, Z) and
@@ -833,6 +870,39 @@ Examples:
   csai create_transit_line bus --stop 420 310 --stop 700 115 --stop 160 208 --name "Elm Crosstown" --preview
   csai create_transit_line metro --stop 400 200 --stop 800 200 --color green
   csai create_transit_line train --stop 140 -180 --stop 700 -180 --budget 120 --schedule 24h"""
+
+
+SET_TRANSIT_LINE_GUIDE = """\
+Modify an existing Bus, Metro or Passenger Train line's settings or stops.
+
+Line settings (may be combined):
+  --budget PERCENT       per-line vehicle count modifier (50% to 500%)
+  --schedule MODE        24h, day, night or paused
+  --name NAME            custom display name
+  --color COLOR          #RRGGBB or named color (red, blue, green, orange, etc.)
+
+Stop edits (at most one per call; path-verified with automatic rollback if
+the edited route has no valid path):
+  --add-stop X Z         insert a new stop (default: append before closing to
+                         stop 0; pass --at-index I to insert before stop I)
+  --move-stop I X Z      move stop I to new coordinates (X, Z)
+  --remove-stop I        remove stop I (refused if line has only 2 stops)
+
+Examples:
+  csai set_transit_line 124 --budget 150 --schedule 24h
+  csai set_transit_line 124 --name "Downtown Loop" --color teal
+  csai set_transit_line 124 --add-stop 556 300 --at-index 1
+  csai set_transit_line 124 --move-stop 2 200 208
+  csai set_transit_line 124 --remove-stop 1"""
+
+
+DELETE_TRANSIT_LINE_GUIDE = """\
+Delete a Bus, Metro or Passenger Train line by its line id (from
+csai transit_lines), releasing all of its stops and returning vehicles to
+their depot or stations.
+
+Examples:
+  csai delete_transit_line 124"""
 
 
 SWITCH_BUILDING_GUIDE = """\

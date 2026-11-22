@@ -1074,9 +1074,10 @@ def transit_lines(arguments: argparse.Namespace) -> str:
                 f"{budget_pct}%",
                 f"{total_pax:,}",
                 f"{trips_saved}%",
+                color,
             ])
         lines += ["", *table(
-            ["id", "name", "mode", "status", "schedule", "stops", "length", "vehicles", "budget", "pax/wk", "saved"],
+            ["id", "name", "mode", "status", "schedule", "stops", "length", "vehicles", "budget", "pax/wk", "saved", "color"],
             table_rows,
         )]
     if answer.get("has_bus_lines") and (not mode_filter or mode_filter == "bus"):
@@ -1153,6 +1154,73 @@ def create_transit_line(arguments: argparse.Namespace) -> str:
     if not arguments.preview and not answer["created"]:
         raise GameError("\n".join(lines))
     return "\n".join(lines)
+
+
+def set_transit_line(arguments: argparse.Namespace) -> str:
+    stop_action = ""
+    stop_index = ""
+    stop_x = ""
+    stop_z = ""
+    if arguments.add_stop is not None:
+        stop_action = "add"
+        stop_index = "" if arguments.at_index is None else str(arguments.at_index)
+        stop_x, stop_z = str(arguments.add_stop[0]), str(arguments.add_stop[1])
+    elif arguments.move_stop is not None:
+        stop_action = "move"
+        stop_index = str(int(arguments.move_stop[0]))
+        stop_x, stop_z = str(float(arguments.move_stop[1])), str(float(arguments.move_stop[2]))
+    elif arguments.remove_stop is not None:
+        stop_action = "remove"
+        stop_index = str(arguments.remove_stop)
+
+    budget = "" if arguments.budget is None else str(arguments.budget)
+    answer = send(
+        "set_transit_line",
+        arguments.line_id,
+        arguments.name or "",
+        arguments.color or "",
+        budget,
+        arguments.schedule or "",
+        stop_action,
+        stop_index,
+        stop_x,
+        stop_z,
+        reply_timeout=SCREENSHOT_REPLY_TIMEOUT_SECONDS,
+    )
+    if not answer["found"]:
+        raise GameError(f"There is no transit line {arguments.line_id}.")
+
+    changes = "; ".join(answer["changes"])
+    length_m = answer["length_m"]
+    length_str = f"{length_m / 1000:.2f} km ({length_m:.0f} m)" if length_m >= 1000 else f"{length_m:.0f} m"
+    lines = [
+        f"Updated {answer['mode']} line '{answer['name']}' (line {answer['line_id']}): {changes}.",
+        f"Now {answer['stop_count']} stops, {length_str}, vehicles {answer['active_vehicles']}/{answer['target_vehicles']} "
+        f"(budget {answer['budget_pct']}%, schedule {answer['schedule']}, color {answer['color']}).",
+    ]
+    stops = answer.get("stops") or []
+    if stops:
+        lines.append("Stops:")
+        for row in stops:
+            idx, x, z, elev, location, hop_m = row.split(FIELD_SEPARATOR)
+            next_idx = (int(idx) + 1) % len(stops)
+            elev_i = int(elev)
+            height = f", {format_elevation(elev_i)}" if elev_i != 0 else ""
+            loc = f" {location}" if location else ""
+            lines.append(f"  {idx}: ({x}, {z}){height}{loc} → {hop_m} m to stop {next_idx}")
+    return "\n".join(lines)
+
+
+def delete_transit_line(arguments: argparse.Namespace) -> str:
+    answer = send("delete_transit_line", arguments.line_id)
+    if not answer["found"]:
+        raise GameError(f"There is no transit line {arguments.line_id}.")
+    s_noun = "stop" if answer["stops"] == 1 else "stops"
+    v_noun = "vehicle" if answer["vehicles"] == 1 else "vehicles"
+    return (
+        f"Deleted {answer['mode']} line '{answer['name']}' (line {answer['line_id']}; "
+        f"removed {answer['stops']} {s_noun} and released {answer['vehicles']} {v_noun})."
+    )
 
 
 def set_junction(arguments: argparse.Namespace) -> str:
@@ -1358,6 +1426,8 @@ COMMANDS = {
     "inspect": inspect_object,
     "transit_lines": transit_lines,
     "create_transit_line": create_transit_line,
+    "set_transit_line": set_transit_line,
+    "delete_transit_line": delete_transit_line,
     "advance_time": advance_time,
     "network_types": network_types,
     "build_network": build_network,

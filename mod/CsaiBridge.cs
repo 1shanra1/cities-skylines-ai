@@ -155,6 +155,17 @@ namespace CitiesSkylinesAI
                 budgetPct: string.IsNullOrEmpty(arguments.OptionalText(4)) ? (int?)null : arguments.Integer(4),
                 schedule: arguments.OptionalText(5),
                 previewOnly: arguments.Flag(6, "preview", "create")) },
+            { "set_transit_line", arguments => CsaiCommands.SetTransitLine(
+                lineId: arguments.Integer(0),
+                name: arguments.OptionalText(1),
+                color: arguments.OptionalText(2),
+                budgetPct: string.IsNullOrEmpty(arguments.OptionalText(3)) ? (int?)null : arguments.Integer(3),
+                schedule: arguments.OptionalText(4),
+                stopAction: arguments.OptionalText(5),
+                stopIndex: string.IsNullOrEmpty(arguments.OptionalText(6)) ? -1 : arguments.Integer(6),
+                stopPoint: string.IsNullOrEmpty(arguments.OptionalText(7)) ? (Vector2?)null : arguments.Point(7)) },
+            { "delete_transit_line", arguments => CsaiCommands.DeleteTransitLine(
+                lineId: arguments.Integer(0)) },
             { "set_junction_lights", arguments => CsaiCommands.SetJunctionLights(
                 junctionId: arguments.Integer(0),
                 turnOn: arguments.Flag(1, "on", "off")) },

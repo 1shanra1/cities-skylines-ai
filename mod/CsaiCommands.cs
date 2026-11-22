@@ -784,6 +784,28 @@ namespace CitiesSkylinesAI
             return CsaiSimulationThread.Run(() => CsaiTransitBuilder.CreateLine(mode, stopsEncoded, name, color, budgetPct, schedule, previewOnly));
         }
 
+        public static string SetTransitLine(
+            int lineId,
+            string name,
+            string color,
+            int? budgetPct,
+            string schedule,
+            string stopAction,
+            int stopIndex,
+            Vector2? stopPoint)
+        {
+            if (lineId <= 0 || lineId > ushort.MaxValue)
+                return CsaiJson.Ok("found", false);
+            return CsaiSimulationThread.Run(() => CsaiTransitBuilder.EditLine((ushort)lineId, name, color, budgetPct, schedule, stopAction, stopIndex, stopPoint));
+        }
+
+        public static string DeleteTransitLine(int lineId)
+        {
+            if (lineId <= 0 || lineId > ushort.MaxValue)
+                return CsaiJson.Ok("found", false);
+            return CsaiSimulationThread.Run(() => CsaiTransitBuilder.DeleteLine((ushort)lineId));
+        }
+
         public static string SetJunctionLights(int junctionId, bool turnOn)
         {
             if (junctionId <= 0 || junctionId > ushort.MaxValue)
