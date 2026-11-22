@@ -157,7 +157,7 @@ def briefing(folders: RunFolders) -> str:
     ])
 
 
-def wait_for_game_stats(folders: RunFolders, wait_seconds: float = 90.0) -> str:
+def wait_for_game_stats(folders: RunFolders, wait_seconds: float = 180.0) -> str:
     deadline = time.monotonic() + wait_seconds
     last_error: GameNotReady | None = None
     while True:
@@ -165,7 +165,12 @@ def wait_for_game_stats(folders: RunFolders, wait_seconds: float = 90.0) -> str:
             return run_game_cli(folders, "stats")
         except GameNotReady as problem:
             last_error = problem
-            if time.monotonic() >= deadline or "didn't answer in time" not in str(problem):
+            msg = str(problem)
+            transient = any(
+                hint in msg
+                for hint in ("didn't answer in time", "closed the connection", "Broken pipe", "Connection reset")
+            )
+            if time.monotonic() >= deadline or not transient:
                 raise last_error
             print("Waiting for an in-flight game command to finish before resuming...", flush=True)
             time.sleep(2.0)

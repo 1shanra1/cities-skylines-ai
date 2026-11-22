@@ -89,6 +89,8 @@ def send(*fields, reply_timeout: float | None = QUICK_REPLY_TIMEOUT_SECONDS) -> 
             reply = read_line(connection)
     except ConnectionRefusedError:
         raise GameError("the game isn't reachable: is a city loaded with the mod enabled?")
+    except (BrokenPipeError, ConnectionResetError):
+        raise GameError("the game closed the connection before answering")
     except socket.timeout:
         raise GameError("the game didn't answer in time")
 
