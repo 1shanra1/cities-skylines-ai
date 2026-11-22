@@ -2,6 +2,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -369,6 +370,84 @@ def record_session_end(run_folder: Path, details: dict, exit_code: int) -> None:
     save_run_details(run_folder, details)
 
 
+QUOTA_EXIT_CODE = 75
+QUOTA_ERROR_RE = re.compile(
+    r"(hit your limit|rate[ _-]?limit|usage limit|quota|out of (extra )?usage|"
+    r"too many requests|\b429\b|resets?\s+\d|capacity exhausted|overloaded|credit balance)",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class SessionOutcome:
+    exit_code: int
+    timed_out: bool
+    overhead: float
+    quota_reason: str | None = None
+    fatal_error: str | None = None
+
+
+def _short_err(text: str, limit: int = 240) -> str:
+    single = " ".join(str(text).split())
+    return single if len(single) <= limit else single[:limit] + "…"
+
+
+def detect_quota_error(line: str) -> tuple[str | None, str | None]:
+    """Inspect a stream-json line for quota/rate-limit or fatal result errors.
+
+    Returns (quota_reason, fatal_error).
+    """
+    try:
+        event = json.loads(line)
+    except json.JSONDecodeError:
+        return None, None
+    if not isinstance(event, dict):
+        return None, None
+
+    # Claude Code explicit rate-limit event
+    if event.get("type") == "rate_limit_event":
+        info = event.get("rate_limit_info") or {}
+        if isinstance(info, dict) and info.get("status") == "rejected":
+            resets = info.get("resetsAt")
+            suffix = f" (resetsAt={resets})" if resets else ""
+            return f"Claude rate limit rejected{suffix}", None
+
+    # Claude Code result event (can exit 0 even when is_error is True!)
+    if event.get("type") == "result":
+        subtype = str(event.get("subtype") or "")
+        is_error = bool(event.get("is_error")) or subtype.startswith("error")
+        if is_error:
+            parts: list[str] = []
+            if isinstance(event.get("result"), str) and event["result"].strip():
+                parts.append(event["result"].strip())
+            if isinstance(event.get("errors"), list):
+                parts.extend(str(e).strip() for e in event["errors"] if e)
+            msg = _short_err(" | ".join(parts) or subtype)
+            if QUOTA_ERROR_RE.search(msg):
+                return msg, None
+            return None, msg
+
+    # Antigravity result or error event
+    if event.get("event") in ("result", "error"):
+        payload = event.get("result") or event.get("error") or {}
+        if isinstance(payload, dict):
+            status = str(payload.get("status") or "").upper()
+            err = payload.get("error")
+            err_msg = err.get("message") if isinstance(err, dict) else (str(err) if err else "")
+            resp_msg = str(payload.get("response") or payload.get("message") or "")
+            combined = _short_err(" | ".join(p for p in (err_msg, resp_msg) if p))
+            if status in ("QUOTA_EXCEEDED", "RATE_LIMITED") or (
+                (status in ("ERROR", "FAILED") or event.get("event") == "error")
+                and combined
+                and QUOTA_ERROR_RE.search(combined)
+            ):
+                return combined or status, None
+            if status in ("ERROR", "FAILED") and combined:
+                return None, combined
+
+    return None, None
+
+
 def run_agent(
     agent: AgentCli,
     run: AgentRun,
@@ -382,7 +461,7 @@ def run_agent(
     telemetry: TelemetryRecorder | None = None,
     duration_minutes: float | None = None,
     task_file: str = "",
-) -> tuple[int, bool, float]:
+) -> SessionOutcome:
     session_num = len((existing_details or {}).get("sessions") or [1]) + 1 if resuming else 1
     container_name = f"csai-{folders.run_id}-s{session_num}" if resuming else f"csai-{folders.run_id}"
     if telemetry is not None:
@@ -437,6 +516,9 @@ def run_agent(
 
         transcript_path = folders.logs / "transcript.jsonl"
         stderr_path = folders.logs / "stderr.log"
+        stderr_start_offset = stderr_path.stat().st_size if (resuming and stderr_path.exists()) else 0
+        quota_reason: str | None = None
+        fatal_error: str | None = None
         with transcript_path.open(transcript_mode) as transcript, stderr_path.open(transcript_mode) as errors:
             if resuming:
                 marker = {
@@ -469,10 +551,26 @@ def run_agent(
                     transcript.flush()
                     if number == 0 and stop_if_exposed(agent, line, process, container_name):
                         exit_code = 1
-                        return exit_code, False, hook_overhead[0]
+                        return SessionOutcome(exit_code, False, hook_overhead[0], fatal_error="sandbox exposure detected")
+                    q_err, f_err = detect_quota_error(line)
+                    if q_err:
+                        quota_reason = q_err
+                    if f_err:
+                        fatal_error = f_err
                     handle_stream_event(agent, line, folders, details, session_index)
                 exit_code = process.wait()
-                return exit_code, timed_out.is_set(), hook_overhead[0]
+                if exit_code != 0 and not timed_out.is_set() and not quota_reason and stderr_path.exists():
+                    try:
+                        with stderr_path.open("rb") as err_reader:
+                            err_reader.seek(stderr_start_offset)
+                            new_stderr = err_reader.read().decode("utf-8", errors="replace").strip()
+                        if new_stderr and QUOTA_ERROR_RE.search(new_stderr):
+                            quota_reason = _short_err(new_stderr.splitlines()[-1])
+                        elif new_stderr and not fatal_error:
+                            fatal_error = _short_err(new_stderr.splitlines()[-1])
+                    except OSError:
+                        pass
+                return SessionOutcome(exit_code, timed_out.is_set(), hook_overhead[0], quota_reason, fatal_error)
             except KeyboardInterrupt:
                 kill_container(container_name)
                 process.kill()
@@ -491,6 +589,30 @@ def format_minutes(minutes: float) -> str:
     return f"{int(minutes)}" if minutes == int(minutes) else f"{minutes:g}"
 
 
+def _mark_run_paused(
+    run_folder: Path,
+    details: dict,
+    *,
+    reason: str,
+    message: str,
+    remaining_seconds: float | None,
+) -> None:
+    details["paused_reason"] = reason
+    details["paused_message"] = message
+    if remaining_seconds is not None:
+        details["remaining_seconds"] = max(0, round(remaining_seconds))
+    details["completed"] = False
+    save_run_details(run_folder, details)
+
+
+def _mark_run_completed(run_folder: Path, details: dict) -> None:
+    details["paused_reason"] = None
+    details["paused_message"] = None
+    details["remaining_seconds"] = 0
+    details["completed"] = True
+    save_run_details(run_folder, details)
+
+
 def run_with_optional_duration(
     agent: AgentCli,
     initial_run: AgentRun,
@@ -503,9 +625,10 @@ def run_with_optional_duration(
     evolution: EvolutionRecorder | None = None,
     telemetry: TelemetryRecorder | None = None,
     task_file: str = "",
-) -> int:
+) -> tuple[int, bool]:
+    """Run the agent (optionally with a timed budget). Returns (exit_code, paused_early)."""
     if duration_minutes is None:
-        exit_code, _, _ = run_agent(
+        outcome = run_agent(
             agent,
             initial_run,
             folders,
@@ -517,7 +640,24 @@ def run_with_optional_duration(
             duration_minutes=None,
             task_file=task_file,
         )
-        return exit_code
+        details = load_run_details(folders.logs)
+        if outcome.quota_reason:
+            _mark_run_paused(
+                folders.logs,
+                details,
+                reason="quota",
+                message=outcome.quota_reason,
+                remaining_seconds=None,
+            )
+            print(
+                f"Quota/rate limit reached ({outcome.quota_reason}); paused cleanly "
+                f"(resume later with --resume {folders.run_id}).",
+                file=sys.stderr,
+                flush=True,
+            )
+            return QUOTA_EXIT_CODE, True
+        _mark_run_completed(folders.logs, details)
+        return outcome.exit_code, False
 
     deadline = time.monotonic() + duration_minutes * 60.0
     dur_label = format_minutes(duration_minutes)
@@ -532,7 +672,7 @@ def run_with_optional_duration(
         if remaining <= 0:
             break
         t0 = time.monotonic()
-        exit_code, timed_out, overhead = run_agent(
+        outcome = run_agent(
             agent,
             current_run,
             folders,
@@ -546,27 +686,51 @@ def run_with_optional_duration(
             task_file=task_file,
         )
         # Credit back any host cinema/telemetry hook time so timed budgets remain fair vs --no-cinema
-        deadline += overhead
+        deadline += outcome.overhead
         elapsed_turn = time.monotonic() - t0
         details = load_run_details(folders.logs)
         if (folders.game_state / BAILOUT_FILE).exists():
-            return exit_code
+            _mark_run_completed(folders.logs, details)
+            return outcome.exit_code, False
         remaining_after = deadline - time.monotonic()
-        if timed_out or remaining_after <= 30.0:
+        if outcome.timed_out or remaining_after <= 30.0:
             break
-        if exit_code != 0:
+        if outcome.quota_reason or outcome.exit_code != 0:
+            reason = "quota" if outcome.quota_reason else f"exit_{outcome.exit_code}"
+            msg = outcome.quota_reason or outcome.fatal_error or f"Session exited with code {outcome.exit_code}"
+            _mark_run_paused(
+                folders.logs,
+                details,
+                reason=reason,
+                message=msg,
+                remaining_seconds=remaining_after,
+            )
+            mins_left = remaining_after / 60.0
             print(
-                f"Session exited with code {exit_code} before the {dur_label}-minute timer finished; "
-                f"stopping cleanly (you can resume with --resume {folders.run_id}).",
+                f"Paused cleanly before the {dur_label}-minute timer finished ({reason}: {msg}).\n"
+                f"  ~{mins_left:.1f} min remaining saved in run.json — resume later with:\n"
+                f"  .venv/bin/python harness/run_agent.py --resume {folders.run_id}",
                 file=sys.stderr,
                 flush=True,
             )
-            return exit_code
+            return (QUOTA_EXIT_CODE if outcome.quota_reason else outcome.exit_code), True
 
         quick_exits = quick_exits + 1 if elapsed_turn < 5.0 else 0
         if quick_exits >= 3:
-            print("Agent exited immediately 3 times in a row; stopping timed loop.", file=sys.stderr, flush=True)
-            return exit_code
+            _mark_run_paused(
+                folders.logs,
+                details,
+                reason="quick_exits",
+                message="Agent exited immediately 3 times in a row",
+                remaining_seconds=remaining_after,
+            )
+            print(
+                f"Agent exited immediately 3 times in a row; pausing cleanly "
+                f"(~{remaining_after / 60.0:.1f} min left, resume with --resume {folders.run_id}).",
+                file=sys.stderr,
+                flush=True,
+            )
+            return outcome.exit_code, True
 
         mins_left = max(1, round(remaining_after / 60.0))
         sid = details.get("session_id")
@@ -604,7 +768,7 @@ def run_with_optional_duration(
         effort=current_run.effort,
         resume_session_id=sid,
     )
-    wrap_code, _, _ = run_agent(
+    wrap_outcome = run_agent(
         agent,
         wrap_run,
         folders,
@@ -615,7 +779,9 @@ def run_with_optional_duration(
         evolution=evolution,
         telemetry=telemetry,
     )
-    return wrap_code
+    details = load_run_details(folders.logs)
+    _mark_run_completed(folders.logs, details)
+    return wrap_outcome.exit_code, False
 
 
 def finalize_telemetry(folders: RunFolders, telemetry: TelemetryRecorder | None) -> None:
@@ -634,7 +800,7 @@ def finalize_telemetry(folders: RunFolders, telemetry: TelemetryRecorder | None)
         print(f"Skipped evals.db update: {exc}", file=sys.stderr, flush=True)
 
 
-def finalize_auto_save(folders: RunFolders, *, enabled: bool) -> None:
+def finalize_auto_save(folders: RunFolders, *, enabled: bool, paused: bool = False) -> None:
     if not enabled:
         return
     try:
@@ -644,13 +810,24 @@ def finalize_auto_save(folders: RunFolders, *, enabled: bool) -> None:
     try:
         details = load_run_details(folders.logs)
         model = details.get("model")
-        save_name = default_run_save_name(folders.run_id, model)
-        res = save_city(save_name, archive_to=folders.logs / "final-city.crp")
-        details["saved_city"] = res.get("save_name")
-        details["saved_city_path"] = res.get("path")
+        base_name = default_run_save_name(folders.run_id, model)
+        if paused:
+            save_name = f"{base_name}-paused"
+            archive_file = folders.logs / "paused-city.crp"
+        else:
+            save_name = base_name
+            archive_file = folders.logs / "final-city.crp"
+        res = save_city(save_name, archive_to=archive_file)
+        if paused:
+            details["paused_save"] = res.get("save_name")
+            details["paused_save_path"] = res.get("path")
+        else:
+            details["saved_city"] = res.get("save_name")
+            details["saved_city_path"] = res.get("path")
         save_run_details(folders.logs, details)
         mb = int(res.get("size_bytes") or 0) / (1024 * 1024)
-        print(f"Auto-saved finished city: {res.get('save_name')} ({mb:.1f} MB) + final-city.crp", flush=True)
+        label = "paused checkpoint" if paused else "finished city"
+        print(f"Auto-saved {label}: {res.get('save_name')} ({mb:.1f} MB) + {archive_file.name}", flush=True)
     except SaveError as exc:
         print(f"Skipped auto-save: {exc}", file=sys.stderr, flush=True)
 
@@ -843,6 +1020,31 @@ def run_resumed(arguments: argparse.Namespace) -> int:
             print(f"Can't resume {agent.name}: {missing}", file=sys.stderr)
             return 1
 
+    if not arguments.dry_run and arguments.load_save:
+        save_to_load = arguments.load_save
+        if save_to_load == "checkpoint":
+            save_to_load = details.get("paused_save") or details.get("saved_city") or ""
+            if not save_to_load:
+                print("Can't resume with --load-save checkpoint: no paused_save or saved_city recorded in run.json.", file=sys.stderr)
+                return 1
+        print(f"Loading checkpoint save '{save_to_load}'...", flush=True)
+        try:
+            loaded = load_save_and_wait(save_to_load)
+            st = loaded["stats"]
+            print(
+                f"Loaded '{loaded['loaded']}' ({st.get('date')}, pop {st.get('population')}, paused={st.get('paused')})",
+                flush=True,
+            )
+        except SaveError as exc:
+            print(f"Can't load save '{save_to_load}': {exc}", file=sys.stderr)
+            return 1
+
+    effective_duration = arguments.duration_minutes
+    saved_remaining = details.get("remaining_seconds")
+    if effective_duration is None and isinstance(saved_remaining, (int, float)) and saved_remaining > 30:
+        effective_duration = round(saved_remaining / 60.0, 2)
+        print(f"Auto-resuming remaining time budget from run.json: {effective_duration:g} min", flush=True)
+
     prior_sid = details.get("session_id")
     use_fresh = arguments.fresh_context or not prior_sid
     if not arguments.fresh_context and not prior_sid:
@@ -878,13 +1080,14 @@ def run_resumed(arguments: argparse.Namespace) -> int:
     mode_note = "fresh context" if use_fresh else f"session {prior_sid}"
     print(f"Resuming {agent.name} ({mode_note}); logs in {folders.logs}", flush=True)
     exit_code = 1
+    paused_early = False
     interrupted = False
     try:
-        exit_code = run_with_optional_duration(
+        exit_code, paused_early = run_with_optional_duration(
             agent,
             run,
             folders,
-            duration_minutes=arguments.duration_minutes,
+            duration_minutes=effective_duration,
             resuming=True,
             existing_details=details,
             fresh_context=use_fresh,
@@ -899,8 +1102,9 @@ def run_resumed(arguments: argparse.Namespace) -> int:
         record_bailout_if_offered(folders)
         finalize_telemetry(folders, telemetry)
         if not interrupted:
-            finalize_auto_save(folders, enabled=not arguments.no_auto_save)
-            finalize_cinema(folders, evolution, telemetry)
+            finalize_auto_save(folders, enabled=not arguments.no_auto_save, paused=paused_early)
+            if not paused_early:
+                finalize_cinema(folders, evolution, telemetry)
         folders.keep_workspace()
 
 
@@ -959,9 +1163,10 @@ def main() -> int:
         evolution.capture(force=True, traffic_flow_pct=start_traffic_pct)
     print(f"Running {agent.name}; logs in {folders.logs}", flush=True)
     exit_code = 1
+    paused_early = False
     interrupted = False
     try:
-        exit_code = run_with_optional_duration(
+        exit_code, paused_early = run_with_optional_duration(
             agent,
             run,
             folders,
@@ -978,8 +1183,9 @@ def main() -> int:
         record_bailout_if_offered(folders)
         finalize_telemetry(folders, telemetry)
         if not interrupted:
-            finalize_auto_save(folders, enabled=not arguments.no_auto_save)
-            finalize_cinema(folders, evolution, telemetry)
+            finalize_auto_save(folders, enabled=not arguments.no_auto_save, paused=paused_early)
+            if not paused_early:
+                finalize_cinema(folders, evolution, telemetry)
         folders.keep_workspace()
 
 
