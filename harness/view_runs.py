@@ -439,6 +439,54 @@ RE_LOOK_VIEW = re.compile(r"--view\s+([a-z0-9_-]+)")
 RE_ADVANCE_ARG = re.compile(r"\bcsai\s+advance_time\s+([\d.]+)")
 RE_NEW_ALERT = re.compile(r"^\s*new\s+.*?\((major|fatal)\):\s*(\d+)", re.MULTILINE)
 RE_CASHFLOW = re.compile(r"Cashflow:\s*([+-]?₡[\d,]+/week)")
+RE_SHELL_NOTE_WRITE = re.compile(r"(?:>>?|\btee(?:\s+-a)?)\s+['\"]?\.?/?(notes/[^\s'\"<>|;&]+)")
+
+
+def clean_note_preview(text: str | None, max_len: int = 120) -> str:
+    if not text:
+        return ""
+    snippets: list[str] = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or set(line) <= set("-=|_:` "):
+            continue
+        if line.startswith("<<") or line in ("EOF", "E", "END"):
+            continue
+        line = re.sub(r"^#+\s*", "", line)
+        line = re.sub(r"^[-*•]\s*", "", line)
+        line = line.replace("**", "").replace("`", "").strip()
+        if not line:
+            continue
+        snippets.append(line)
+        if sum(len(s) for s in snippets) >= max_len:
+            break
+    joined = " — ".join(snippets[:2])
+    if len(joined) > max_len:
+        return joined[: max_len - 1].rstrip() + "…"
+    return joined
+
+
+def _extract_shell_note_snippet(raw_cmds: str) -> tuple[str | None, str]:
+    match = RE_SHELL_NOTE_WRITE.search(raw_cmds)
+    if not match:
+        return None, ""
+    note_path = match.group(1)
+    lines = raw_cmds.splitlines()
+    if len(lines) > 1:
+        body_lines = []
+        started = False
+        for ln in lines:
+            if not started:
+                if note_path in ln:
+                    started = True
+                continue
+            stripped = ln.strip()
+            if stripped in ("EOF", "E", "END", "'EOF'", '"EOF"'):
+                break
+            body_lines.append(ln)
+        if body_lines:
+            return note_path, clean_note_preview("\n".join(body_lines))
+    return note_path, ""
 
 
 def _fmt_counts(counter: Counter, limit: int = 3) -> str:
@@ -623,34 +671,43 @@ def summarize_command_step(step: dict) -> dict:
         alerts.append(f"{major_n} major")
 
     quiet = False
+    note_file: str | None = None
     if not beats:
-        quiet = True
-        previews = Counter(RE_PREVIEW.findall(output))
-        views = [v for v in RE_LOOK_VIEW.findall(raw_cmds) if v != "plain"]
-        pngs = RE_SAVED_PNG.findall(output)
-        if previews:
-            beats.append(f"Previewed {_fmt_counts(previews, 2)}")
-        elif views:
-            beats.append("Viewed " + ", ".join(dict.fromkeys(v.replace("_", " ") for v in views[:3])))
-        elif pngs:
-            beats.append("Captured " + ", ".join(pngs[:2]))
-        elif unique_subcmds:
-            asks_help = "--help" in raw_cmds or " -h" in raw_cmds
-            if asks_help and len(unique_subcmds) <= 2:
-                beats.append("Read manual (" + ", ".join(unique_subcmds).replace("_", " ") + ")")
-            else:
-                nice = [c.replace("_", " ") for c in unique_subcmds[:4]]
-                suffix = f" +{len(unique_subcmds) - 4}" if len(unique_subcmds) > 4 else ""
-                beats.append("Checked " + ", ".join(nice) + suffix)
+        shell_note_path, shell_note_snip = _extract_shell_note_snippet(raw_cmds)
+        if shell_note_path:
+            note_file = shell_note_path
+            beats.append(f"Took notes: {shell_note_snip}" if shell_note_snip else f"Took notes ({shell_note_path})")
+            step["category"] = "journal"
         else:
-            first_cmd = (step.get("commands") or ["shell"])[0].splitlines()[0].strip()
-            beats.append(first_cmd[:72] + ("…" if len(first_cmd) > 72 else ""))
+            quiet = True
+            previews = Counter(RE_PREVIEW.findall(output))
+            views = [v for v in RE_LOOK_VIEW.findall(raw_cmds) if v != "plain"]
+            pngs = RE_SAVED_PNG.findall(output)
+            if previews:
+                beats.append(f"Previewed {_fmt_counts(previews, 2)}")
+            elif views:
+                beats.append("Viewed " + ", ".join(dict.fromkeys(v.replace("_", " ") for v in views[:3])))
+            elif pngs:
+                beats.append("Captured " + ", ".join(pngs[:2]))
+            elif unique_subcmds:
+                asks_help = "--help" in raw_cmds or " -h" in raw_cmds
+                if asks_help and len(unique_subcmds) <= 2:
+                    beats.append("Read manual (" + ", ".join(unique_subcmds).replace("_", " ") + ")")
+                else:
+                    nice = [c.replace("_", " ") for c in unique_subcmds[:4]]
+                    suffix = f" +{len(unique_subcmds) - 4}" if len(unique_subcmds) > 4 else ""
+                    beats.append("Checked " + ", ".join(nice) + suffix)
+            else:
+                first_cmd = (step.get("commands") or ["shell"])[0].splitlines()[0].strip()
+                beats.append(first_cmd[:72] + ("…" if len(first_cmd) > 72 else ""))
 
     result: dict = {
         "text": " · ".join(beats[:4]) + (f" (+{len(beats) - 4} more)" if len(beats) > 4 else ""),
         "quiet": quiet,
         "pending": False,
     }
+    if note_file:
+        result["note_file"] = note_file
     if total_cost > 0:
         result["cost"] = f"₡{total_cost:,}"
     if meta_parts:
@@ -663,12 +720,33 @@ def summarize_command_step(step: dict) -> dict:
 def follow_city(run: dict, task: str) -> None:
     city, steps = {}, []
     read_city_facts(task, city)
-    for step in run["steps"]:
+    disk_notes = {
+        f"notes/{entry['path']}": entry["content"]
+        for entry in (run.get("notes_files") or [])
+        if entry.get("path") and entry.get("content")
+    }
+    last_note_write_idx: dict[str, int] = {}
+    for idx, step in enumerate(run["steps"]):
+        if step["kind"] == "file" and step.get("is_note_file") and step.get("action") in ("Write", "Edit"):
+            last_note_write_idx[step.get("name") or ""] = idx
+
+    seen_note_writes: dict[str, int] = {}
+    for idx, step in enumerate(run["steps"]):
         output = step.get("output") or ""
         read_city_facts(output, city)
         step["city"] = dict(city)
         if step["kind"] == "command":
             step["summary"] = summarize_command_step(step)
+        elif step["kind"] == "file" and step.get("is_note_file") and step.get("action") in ("Write", "Edit"):
+            name = step.get("name") or "notes/"
+            seen_note_writes[name] = seen_note_writes.get(name, 0) + 1
+            if not step.get("written") and last_note_write_idx.get(name) == idx and name in disk_notes:
+                step["written"] = disk_notes[name]
+            if step.get("written"):
+                step["note_preview"] = clean_note_preview(step.get("written"))
+            else:
+                verb = "Started" if seen_note_writes[name] == 1 else "Updated"
+                step["note_preview"] = f"{verb} {name}"
         steps.append(step)
         for name, reward in MILESTONE.findall(output):
             steps.append({"kind": "milestone", "at": step["at"], "name": name, "reward": reward, "city": dict(city)})

@@ -101,14 +101,31 @@ h1 { font-weight: 800; font-size: 28px; line-height: 1.2; margin: 0 0 14px; max-
 .video-card .doc-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 10px; }
 .video-card .doc-path { font: 800 14px var(--font); color: var(--ink); }
 .video-card video { display: block; width: 100%; border-radius: 10px; background: #000; }
-.note-doc { padding: 14px 20px 16px; border-left: 4px solid var(--c-journal); }
-.note-doc .doc-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 8px; }
-.note-doc .doc-path { font: 800 13.5px var(--mono); color: var(--c-journal); }
-.note-doc .report { border: 0; padding: 0; background: none; }
-.journal { padding: 10px 18px 14px; border-left: 4px solid var(--c-journal); }
-.journal .doc-head { display: flex; gap: 10px; align-items: baseline; margin-bottom: 6px; }
-.journal .doc-path { font: 800 12.5px var(--mono); color: var(--c-journal); }
-.journal .report { border: 0; padding: 0; background: none; }
+.notes-workspace { padding: 0; overflow: hidden; border-left: 4px solid var(--c-journal); }
+.notes-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 16px; background: var(--block); border-bottom: 1px solid var(--edge); }
+.notes-tabs { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.notes-tabs button { padding: 5px 12px; border-radius: 999px; font: 700 12.5px var(--mono); color: var(--muted); background: transparent; }
+.notes-tabs button.active { background: var(--panel); color: var(--c-journal); box-shadow: 0 0 0 1px var(--edge); }
+.notes-meta { margin-left: auto; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.notes-reader { padding: 18px 26px 24px; max-height: 68vh; overflow-y: auto; font-size: 14.5px; line-height: 1.7; }
+.notes-reader .report { border: 0; padding: 0; background: none; max-width: 72ch; }
+.notes-reader h2 { font-size: 18px; font-weight: 800; margin: 20px 0 8px; padding-bottom: 5px; border-bottom: 1px solid color-mix(in srgb, var(--edge) 65%, transparent); }
+.notes-reader h2:first-child { margin-top: 0; }
+.notes-reader h3 { font-size: 15px; font-weight: 800; margin: 16px 0 6px; color: var(--ink); }
+.notes-reader h4 { font-size: 13.5px; font-weight: 800; margin: 12px 0 4px; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+.notes-reader hr { border: 0; border-top: 1px solid var(--edge); margin: 16px 0; }
+.notes-reader ul { padding-left: 20px; margin: 0 0 12px; }
+.notes-reader li { margin-bottom: 4px; }
+.notes-reader table { width: 100%; border-collapse: collapse; margin: 12px 0 16px; font-size: 13px; }
+.notes-reader th, .notes-reader td { text-align: left; padding: 6px 10px; border-bottom: 1px solid color-mix(in srgb, var(--edge) 65%, transparent); }
+.notes-reader th { font-weight: 800; background: var(--block); }
+.action-beat.note-beat { border-left: 3px solid var(--c-journal); }
+.action-beat.note-beat-static .note-beat-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.action-beat.note-beat .beat-label { font-weight: 800; color: var(--c-journal); font-size: 12.5px; white-space: nowrap; }
+.action-beat.note-beat .beat-chip.file-pill { background: color-mix(in srgb, var(--c-journal) 15%, transparent); color: var(--c-journal); font-family: var(--mono); }
+.action-beat.note-beat .beat-open-notes { margin-left: auto; font-size: 11.5px; font-weight: 800; color: var(--c-journal); padding: 2px 8px; border-radius: 999px; }
+.action-beat.note-beat .beat-open-notes:hover { background: color-mix(in srgb, var(--c-journal) 15%, transparent); }
+.action-beat.note-beat .beat-raw .report { border: 0; padding: 2px 4px; background: none; font-size: 13.5px; line-height: 1.6; }
 .session-banner { display: inline-flex; gap: 10px; align-items: baseline; padding: 6px 16px; border-radius: 999px; font-weight: 800; font-size: 13.5px; color: var(--badge-ink); background: var(--c-session); }
 .session-banner span { opacity: .82; font-weight: 700; }
 .hud { position: sticky; top: 12px; z-index: 5; display: flex; align-items: center; gap: 8px; padding: 8px; margin: 26px 0 30px; }
@@ -559,16 +576,44 @@ function inline(parent, text) {
 
 function prose(text) {
   const holder = make("div", "report panel")
+  const lines = String(text || "").split("\n")
   let list = null
-  for (const line of text.split("\n")) {
-    const heading = line.match(/^#+\s+(.*)/)
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    const trimmed = line.trim()
+    // Render markdown tables cleanly
+    if (trimmed.startsWith("|") && trimmed.endsWith("|") && i + 1 < lines.length && /^\|[\s:|-]+\|$/.test(lines[i + 1].trim())) {
+      list = null
+      const splitRow = (r) => r.trim().slice(1, -1).split("|").map((c) => c.trim())
+      const table = holder.appendChild(make("table"))
+      const thead = table.appendChild(make("thead"))
+      const headRow = thead.appendChild(make("tr"))
+      for (const cell of splitRow(trimmed)) inline(headRow.appendChild(make("th")), cell)
+      const tbody = table.appendChild(make("tbody"))
+      i += 1
+      while (i + 1 < lines.length && lines[i + 1].trim().startsWith("|") && lines[i + 1].trim().endsWith("|")) {
+        i += 1
+        const tr = tbody.appendChild(make("tr"))
+        for (const cell of splitRow(lines[i])) inline(tr.appendChild(make("td")), cell)
+      }
+      continue
+    }
+    if (/^[-*_]{3,}$/.test(trimmed)) {
+      list = null
+      holder.appendChild(make("hr"))
+      continue
+    }
+    const heading = line.match(/^(#{1,4})\s+(.*)/)
     const item = line.match(/^\s*(?:[-*]|\d+\.)\s+(.*)/)
     if (!item) list = null
-    if (heading) inline(holder.appendChild(make("h3")), heading[1])
-    else if (item) {
+    if (heading) {
+      const lvl = heading[1].length
+      const tag = lvl === 1 ? "h2" : lvl === 2 ? "h3" : "h4"
+      inline(holder.appendChild(make(tag)), heading[2])
+    } else if (item) {
       list = list || holder.appendChild(make("ul"))
       inline(list.appendChild(make("li")), item[1])
-    } else if (line.trim()) inline(holder.appendChild(make("p")), line)
+    } else if (trimmed) inline(holder.appendChild(make("p")), line)
   }
   return holder
 }
@@ -614,10 +659,20 @@ function stepBody(step) {
   }
   if (step.kind === "command") {
     if (step.summary) {
-      const box = body.appendChild(make("details", "action-beat" + (step.summary.quiet ? " quiet" : "") + (step.failed ? " failed" : "")))
+      const isNoteBeat = Boolean(step.summary.note_file)
+      const box = body.appendChild(make("details", "action-beat" + (isNoteBeat ? " note-beat" : "") + (step.summary.quiet ? " quiet" : "") + (step.failed ? " failed" : "")))
       if (document.body.dataset.mode === "everything") box.open = true
       const head = box.appendChild(make("summary"))
-      head.append(make("span", "beat-chevron", "▸"), make("span", "beat-text", step.summary.text))
+      head.append(make("span", "beat-chevron", "▸"))
+      if (isNoteBeat) {
+        const cleanText = step.summary.text.replace(/^Took notes:\s*/, "")
+        head.append(make("span", "beat-label", "Took notes:"), make("span", "beat-text", cleanText))
+        head.append(make("span", "beat-chip file-pill", step.summary.note_file))
+        const openBtn = head.appendChild(make("button", "beat-open-notes", "Open in Notes"))
+        openBtn.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openNotesFile(step.summary.note_file) }
+      } else {
+        head.append(make("span", "beat-text", step.summary.text))
+      }
       if (step.summary.cost) head.append(make("span", "beat-chip cost", step.summary.cost))
       if (step.summary.meta) head.append(make("span", "beat-chip meta", step.summary.meta))
       if (step.summary.pending) head.append(make("span", "beat-chip live", "running"))
@@ -643,12 +698,34 @@ function stepBody(step) {
       frame.append(make("div", "label", step.name))
       frame.onclick = () => openPicture(source)
     }
-    const isJournalWrite = step.is_note_file && (step.action === "Write" || step.action === "Edit") && step.written
+    const isJournalWrite = step.is_note_file && (step.action === "Write" || step.action === "Edit")
     if (isJournalWrite) {
-      const card = body.appendChild(make("div", "journal panel"))
-      const head = card.appendChild(make("div", "doc-head"))
-      head.append(make("span", "doc-path", step.name), make("span", "label", step.action === "Edit" ? "updated note" : "wrote note"))
-      card.append(prose(step.written))
+      const preview = step.note_preview || (step.action === "Edit" ? `Updated ${step.name}` : `Wrote ${step.name}`)
+      const openBtn = make("button", "beat-open-notes", "Open in Notes")
+      openBtn.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openNotesFile(step.name) }
+      if (step.written) {
+        const box = body.appendChild(make("details", "action-beat note-beat"))
+        if (document.body.dataset.mode === "everything") box.open = true
+        const head = box.appendChild(make("summary"))
+        head.append(
+          make("span", "beat-chevron", "▸"),
+          make("span", "beat-label", "Took notes:"),
+          make("span", "beat-text", preview),
+          make("span", "beat-chip file-pill", step.name),
+          openBtn,
+        )
+        const raw = box.appendChild(make("div", "beat-raw"))
+        raw.append(prose(step.written))
+      } else {
+        const box = body.appendChild(make("div", "action-beat note-beat note-beat-static"))
+        const head = box.appendChild(make("div", "note-beat-head"))
+        head.append(
+          make("span", "beat-label", "Took notes:"),
+          make("span", "beat-text", preview),
+          make("span", "beat-chip file-pill", step.name),
+          openBtn,
+        )
+      }
     } else {
       if (!pictures.length) body.append(make("div", "label", `${step.action} ${step.name}`))
       const text = step.written || (pictures.length ? "" : step.output)
@@ -672,7 +749,7 @@ function inStory(step) {
   if (step.kind === "command") return Boolean(step.summary)
   if (step.kind === "file") {
     if ((step.images || []).length) return true
-    return Boolean(step.is_note_file && (step.action === "Write" || step.action === "Edit") && step.written)
+    return Boolean(step.is_note_file && (step.action === "Write" || step.action === "Edit"))
   }
   return true
 }
@@ -717,21 +794,45 @@ function hero(run) {
   return banner
 }
 
+let activeNotesPath = null
+let activeOpenNotesFn = null
+
+function openNotesFile(rawPath) {
+  const rel = String(rawPath || "").replace(/^\.?\/?notes\//, "")
+  if (rel) activeNotesPath = rel
+  if (activeOpenNotesFn) activeOpenNotesFn(rel)
+}
+
 function renderNotesDrawer(drawer, notesFiles) {
-  const serialized = JSON.stringify(notesFiles || [])
+  const files = notesFiles || []
+  if (files.length && (!activeNotesPath || !files.some((f) => f.path === activeNotesPath))) {
+    activeNotesPath = files[0].path
+  }
+  const serialized = JSON.stringify([activeNotesPath, files])
   if (drawer.shown === serialized) return false
   drawer.shown = serialized
   drawer.replaceChildren()
-  if (!notesFiles || !notesFiles.length) {
-    drawer.append(make("div", "note-doc panel", "No files in notes/ for this run."))
+  if (!files.length) {
+    drawer.append(make("div", "notes-workspace panel", ""))
+    drawer.firstChild.append(make("div", "notes-reader", "No files in notes/ for this run yet."))
     return true
   }
-  for (const file of notesFiles) {
-    const card = drawer.appendChild(make("div", "note-doc panel"))
-    const head = card.appendChild(make("div", "doc-head"))
-    head.append(make("span", "doc-path", `notes/${file.path}`), make("span", "label", file.updated ? day(file.updated, false) : ""))
-    card.append(prose(file.content))
+  const workspace = drawer.appendChild(make("div", "notes-workspace panel"))
+  const bar = workspace.appendChild(make("div", "notes-bar"))
+  const tabs = bar.appendChild(make("div", "notes-tabs"))
+  const current = files.find((f) => f.path === activeNotesPath) || files[0]
+  for (const file of files) {
+    const btn = tabs.appendChild(make("button", file.path === current.path ? "active" : "", `notes/${file.path}`))
+    btn.onclick = () => {
+      activeNotesPath = file.path
+      renderNotesDrawer(drawer, files)
+    }
   }
+  const words = (current.content || "").trim().split(/\s+/).filter(Boolean).length
+  const updated = current.updated ? `Updated ${day(current.updated, false)}` : ""
+  bar.append(make("span", "notes-meta", [updated, `${words.toLocaleString()} words`].filter(Boolean).join("  ·  ")))
+  const reader = workspace.appendChild(make("div", "notes-reader"))
+  reader.append(prose(current.content))
   return true
 }
 
@@ -1008,6 +1109,15 @@ function headUpDisplay(prompt, notesDrawer, videosDrawer, chartsDrawer, notesCou
   videosBtn.onclick = () => toggleDrawer(videosDrawer, videosBtn)
   notesBtn.onclick = () => toggleDrawer(notesDrawer, notesBtn)
   promptBtn.onclick = () => toggleDrawer(prompt, promptBtn)
+  activeOpenNotesFn = (relPath) => {
+    if (notesDrawer.hidden) toggleDrawer(notesDrawer, notesBtn)
+    if (relPath) {
+      activeNotesPath = relPath
+      notesDrawer.shown = ""
+      if (latestNotesFiles) renderNotesDrawer(notesDrawer, latestNotesFiles)
+    }
+    notesDrawer.scrollIntoView({ behavior: "smooth", block: "nearest" })
+  }
   const mode = bar.appendChild(make("div", "switch"))
   for (const [name, label] of [["story", "Story"], ["everything", "Everything"]]) {
     const choice = mode.appendChild(make("button", "", label))
@@ -1041,6 +1151,7 @@ function setLook(name) {
 }
 
 let latestRunCity = null
+let latestNotesFiles = null
 
 function showCityAtScroll() {
   const atBottom = innerHeight + scrollY >= document.documentElement.scrollHeight - 40
@@ -1059,9 +1170,10 @@ function showCityAtScroll() {
 }
 
 function stepRow(step) {
+  const isJournalFile = step.kind === "file" && step.is_note_file && (step.action === "Write" || step.action === "Edit")
   const beatClass = step.kind === "command" && step.summary
     ? (step.summary.quiet ? " beat-row quiet-beat" : " beat-row")
-    : ""
+    : (isJournalFile ? " beat-row" : "")
   const row = make("div", "step" + (inStory(step) ? "" : " detail") + beatClass)
   row.city = step.city
   row.shown = JSON.stringify(step)
@@ -1121,6 +1233,7 @@ function follow(shown, timeline, notesDrawer, videosDrawer, chartsDrawer) {
     const atEnd = innerHeight + scrollY >= document.documentElement.scrollHeight - NEAR_END
     const stepsChanged = showSteps(timeline, run.steps)
     const files = run.notes_files || []
+    latestNotesFiles = files
     renderNotesDrawer(notesDrawer, files)
     const notesBtn = document.getElementById("notes-toggle")
     if (notesBtn) notesBtn.textContent = `Notes (${files.length})`
@@ -1154,6 +1267,8 @@ async function showRun(id) {
   prompt.className = "prompt"
   prompt.hidden = true
   const notesFiles = run.notes_files || []
+  latestNotesFiles = notesFiles
+  activeNotesPath = notesFiles.length ? notesFiles[0].path : null
   const notesDrawer = make("div", "notes-drawer")
   notesDrawer.hidden = true
   renderNotesDrawer(notesDrawer, notesFiles)

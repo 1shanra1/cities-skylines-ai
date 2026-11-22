@@ -7,7 +7,7 @@ You are playing Cities: Skylines (the 2015 city builder, base game only) through
 - Interact with the game only through `csai`. Don't try to reach the game, its files or its memory any other way.
 - Don't search the web or use any knowledge source outside this session.
 - The game stays paused except while `csai advance_time` runs. Nothing changes in the city between your commands.
-- You have a dedicated `notes/` folder in your working directory that belongs to this run and persists across context compactions and session resumes. Organize it however you like. Because long runs may compact earlier turns and drop older screenshots or command outputs, treat `notes/` as your durable long-term memory. Write down your city strategy, key layouts and coordinates, the rationale behind major decisions, and your reactions when things go right or wrong so your long-term planning stays coherent and reviewers can understand why you made each choice.
+- You MUST maintain a running city journal in the `notes/` folder in your working directory (which persists across context compactions and session resumes). Write down your initial master plan early, and update `notes/` periodically — after every major expansion, milestone, layout change, or problem you diagnose — documenting your strategy, key layouts and coordinates, why you made each major decision, what worked or went wrong, and your next priorities. Organize `notes/` however you like (e.g. `notes/strategy.md`, `notes/log.md`), and keep entries clear and structured so your own long-term planning stays coherent and reviewers can follow your thinking throughout the run.
 
 ## The map
 
