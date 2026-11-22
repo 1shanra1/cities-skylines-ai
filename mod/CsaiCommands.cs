@@ -936,6 +936,53 @@ namespace CitiesSkylinesAI
             return CsaiSimulationThread.Run(() => CsaiPolicies.SetSpecialization(specName, districtRef));
         }
 
+        public static string InspectTerrain(string mode, Vector2 a, Vector2? b, float width)
+        {
+            return CsaiSimulationThread.Run(() => CsaiTerrain.InspectTerrain(mode, a, b, width));
+        }
+
+        public static string Terraform(
+            string mode,
+            string shape,
+            Vector2? start,
+            Vector2? end,
+            float radius,
+            float? heightOrDelta,
+            float? endHeight,
+            bool force,
+            bool previewOnly)
+        {
+            return CsaiSimulationThread.Run(() => CsaiTerrain.Terraform(mode, shape, start, end, radius, heightOrDelta, endHeight, force, previewOnly));
+        }
+
+        public static string TreeTypes()
+        {
+            return CsaiSimulationThread.Run(() => CsaiTrees.ListTreeTypes());
+        }
+
+        public static string PlantTrees(
+            string treeType,
+            string shape,
+            Vector2 start,
+            Vector2? end,
+            float radius,
+            float spacing,
+            bool previewOnly)
+        {
+            return CsaiSimulationThread.Run(() => CsaiTrees.PlantTrees(treeType, shape, start, end, radius, spacing, previewOnly));
+        }
+
+        public static string RemoveTrees(
+            string shape,
+            Vector2 start,
+            Vector2? end,
+            float radius,
+            string treeTypeFilter,
+            bool previewOnly)
+        {
+            return CsaiSimulationThread.Run(() => CsaiTrees.RemoveTrees(shape, start, end, radius, treeTypeFilter, previewOnly));
+        }
+
         private static string FormatBulldoze(BulldozeOutcome outcome, bool previewOnly)
         {
             return CsaiJson.Ok(

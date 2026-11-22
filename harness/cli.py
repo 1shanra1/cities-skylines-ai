@@ -94,6 +94,13 @@ def add_view_commands(commands) -> None:
         help="filter to one category",
     )
 
+    terrain_cmd = add_command(commands, "terrain", "inspect ground elevation, slope, water, resources and soil tank", TERRAIN_GUIDE)
+    add_point_arg(terrain_cmd, "--at", "ground point to sample elevation, slope, water and resources")
+    add_point_arg(terrain_cmd, "--from", "start point of a terrain elevation profile", dest="start")
+    add_point_arg(terrain_cmd, "--to", "end point of a terrain elevation profile", dest="end")
+    add_point_arg(terrain_cmd, "--centre", "centre of a square area to summarize terrain stats")
+    terrain_cmd.add_argument("--width", type=float, metavar="METRES", help="width of the square area with --centre (16 to 1920 m; default 200)")
+
 
 def add_action_commands(commands) -> None:
     advance = add_command(commands, "advance_time", "let game time pass, then pause again")
@@ -275,6 +282,39 @@ def add_action_commands(commands) -> None:
     spec.add_argument("specialization", choices=("farming", "forestry", "oil", "ore", "none"), help="industrial specialization to apply, or 'none' for generic industry")
     spec.add_argument("--district", metavar="ID_OR_NAME", required=True, help="district id or name (industrial specializations apply per-district only)")
 
+    tf = add_command(commands, "terraform", "level, raise, lower, soften or slope terrain, or buy/dispose soil", TERRAFORM_GUIDE)
+    tf.add_argument("mode", choices=("level", "raise", "lower", "soften", "slope", "buy_soil", "dispose_soil"), help="terraforming or soil tank operation")
+    add_point_arg(tf, "--at", "circle centre in world coordinates (default radius 50 m; not for slope, buy_soil or dispose_soil)")
+    add_point_arg(tf, "--from", "start corner of a rectangle, or start point of a brush stroke (with --radius)", dest="start")
+    add_point_arg(tf, "--to", "opposite corner of a rectangle, or end point of a brush stroke (with --radius)", dest="end")
+    tf.add_argument("--radius", type=float, metavar="METRES", help="brush radius in metres (16 to 250; default 50 with --at; turns --from/--to into a brush stroke)")
+    tf.add_argument("--height", type=float, metavar="Y", help="target ground elevation in metres for level (default: ground height at --at or --from)")
+    tf.add_argument("--delta", type=float, metavar="METRES", help="height change in metres for raise or lower (0.25 to 100)")
+    tf.add_argument("--passes", type=int, metavar="N", help="smoothing passes for soften (1 to 5; default 2)")
+    tf.add_argument("--start-height", type=float, metavar="Y1", help="elevation at --from in metres for slope (default: ground height at --from)")
+    tf.add_argument("--end-height", type=float, metavar="Y2", help="elevation at --to in metres for slope (default: ground height at --to)")
+    tf.add_argument("--force", action="store_true", help="allow terraforming even when overlapping existing buildings or roads")
+    add_preview_arg(tf, "report exact cost, soil change, height delta, flood risk and overlapping structures without modifying terrain")
+
+    add_command(commands, "tree_types", "list base-game tree species, costs and map tree count", TREE_TYPES_GUIDE)
+
+    plant = add_command(commands, "plant_trees", "plant one tree or a grove of trees on owned land", PLANT_TREES_GUIDE)
+    plant.add_argument("--type", dest="tree_type", metavar="NAME", help="base-game tree name from csai tree_types (default: a standard base-game tree)")
+    add_point_arg(plant, "--at", "ground point for one tree, or centre of a circular grove when --radius is passed")
+    add_point_arg(plant, "--from", "start corner of a rectangular grove, or start of a brush stroke (with --radius)", dest="start")
+    add_point_arg(plant, "--to", "opposite corner of a rectangular grove, or end of a brush stroke (with --radius)", dest="end")
+    plant.add_argument("--radius", type=float, metavar="METRES", help="grove radius in metres (8 to 300; turns --at into a circular grove and --from/--to into a brush stroke)")
+    plant.add_argument("--spacing", type=float, metavar="METRES", help="spacing between trees in a grove in metres (6 to 50; default 14)")
+    add_preview_arg(plant, "report tree count, cost, skipped spots and fertile land overlap without planting")
+
+    rem = add_command(commands, "remove_trees", "remove trees in a circle, rectangle or brush stroke", REMOVE_TREES_GUIDE)
+    add_point_arg(rem, "--at", "circle centre in world coordinates (default radius 40 m)")
+    add_point_arg(rem, "--from", "start corner of a rectangle, or start of a brush stroke (with --radius)", dest="start")
+    add_point_arg(rem, "--to", "opposite corner of a rectangle, or end of a brush stroke (with --radius)", dest="end")
+    rem.add_argument("--radius", type=float, metavar="METRES", help="brush radius in metres (4 to 300; default 40 with --at; turns --from/--to into a brush stroke)")
+    rem.add_argument("--type", dest="tree_type", metavar="NAME", help="optional tree species filter (only remove trees matching this name)")
+    add_preview_arg(rem, "report how many trees would be removed without changing the map")
+
 
 def validate_arguments(parser: argparse.ArgumentParser, arguments: argparse.Namespace) -> None:
     if arguments.command == "zone":
@@ -378,6 +418,101 @@ def validate_arguments(parser: argparse.ArgumentParser, arguments: argparse.Name
             parser.error("--radius must be between 19.2 and 500 metres")
     if arguments.command == "rename_district" and not arguments.name.strip():
         parser.error("NEW_NAME cannot be empty")
+    if arguments.command == "terrain":
+        has_at = arguments.at is not None
+        has_line = arguments.start is not None or arguments.end is not None
+        has_area = arguments.centre is not None
+        if sum((has_at, has_line, has_area)) != 1:
+            parser.error("terrain takes one geometry: --at X Z, --from X Z --to X Z, or --centre X Z [--width METRES]")
+        if has_line and not (arguments.start is not None and arguments.end is not None):
+            parser.error("a terrain line profile requires both --from and --to")
+        if arguments.width is not None:
+            if not has_area:
+                parser.error("--width can only be used with --centre")
+            if arguments.width < 16.0 or arguments.width > 1920.0:
+                parser.error("--width must be between 16 and 1920 metres")
+    if arguments.command == "terraform":
+        mode = arguments.mode
+        has_at = arguments.at is not None
+        has_endpoints = arguments.start is not None or arguments.end is not None
+        if mode in ("buy_soil", "dispose_soil"):
+            if has_at or has_endpoints or arguments.radius is not None:
+                parser.error(f"{mode} does not take geometry arguments (--at, --from, --to or --radius)")
+            if (
+                arguments.height is not None
+                or arguments.delta is not None
+                or arguments.passes is not None
+                or arguments.start_height is not None
+                or arguments.end_height is not None
+                or arguments.force
+            ):
+                parser.error(f"{mode} does not take --height, --delta, --passes, --start-height, --end-height or --force")
+        else:
+            if mode == "slope":
+                if has_at:
+                    parser.error("slope requires --from X Z --to X Z (cannot use --at)")
+                if not (arguments.start is not None and arguments.end is not None):
+                    parser.error("slope requires both --from X Z and --to X Z")
+            else:
+                if has_at == has_endpoints:
+                    parser.error(f"{mode} takes either --at X Z, or --from X Z --to X Z")
+                if has_endpoints and not (arguments.start is not None and arguments.end is not None):
+                    parser.error("a terraform rectangle or stroke requires both --from and --to")
+            if arguments.radius is not None and (arguments.radius < 16.0 or arguments.radius > 250.0):
+                parser.error("--radius must be between 16 and 250 metres")
+            if has_endpoints and arguments.radius is None:
+                dx = abs(arguments.end[0] - arguments.start[0])
+                dz = abs(arguments.end[1] - arguments.start[1])
+                if dx < 16.0 or dz < 16.0 or dx > 500.0 or dz > 500.0:
+                    parser.error("a terraform rectangle must be between 16 and 500 m on both axes (use --radius for a brush stroke)")
+            if arguments.height is not None and mode != "level":
+                parser.error("--height can only be used with level")
+            if mode in ("raise", "lower"):
+                if arguments.delta is None:
+                    parser.error(f"{mode} requires --delta METRES (0.25 to 100)")
+                if arguments.delta < 0.25 or arguments.delta > 100.0:
+                    parser.error("--delta must be between 0.25 and 100 metres")
+            elif arguments.delta is not None:
+                parser.error("--delta can only be used with raise or lower")
+            if arguments.passes is not None:
+                if mode != "soften":
+                    parser.error("--passes can only be used with soften")
+                if arguments.passes < 1 or arguments.passes > 5:
+                    parser.error("--passes must be between 1 and 5")
+            if (arguments.start_height is not None or arguments.end_height is not None) and mode != "slope":
+                parser.error("--start-height and --end-height can only be used with slope")
+    if arguments.command == "plant_trees":
+        has_at = arguments.at is not None
+        has_endpoints = arguments.start is not None or arguments.end is not None
+        if has_at == has_endpoints:
+            parser.error("plant_trees takes either --at X Z, or --from X Z --to X Z")
+        if has_endpoints and not (arguments.start is not None and arguments.end is not None):
+            parser.error("planting a rectangular grove or brush stroke requires both --from and --to")
+        if arguments.radius is not None and (arguments.radius < 8.0 or arguments.radius > 300.0):
+            parser.error("--radius must be between 8 and 300 metres")
+        if has_at and arguments.radius is None and arguments.spacing is not None:
+            parser.error("--spacing can only be used with a grove (--at with --radius, or --from/--to)")
+        if arguments.spacing is not None and (arguments.spacing < 6.0 or arguments.spacing > 50.0):
+            parser.error("--spacing must be between 6 and 50 metres")
+        if has_endpoints and arguments.radius is None:
+            dx = abs(arguments.end[0] - arguments.start[0])
+            dz = abs(arguments.end[1] - arguments.start[1])
+            if dx < 4.0 or dz < 4.0 or dx > 500.0 or dz > 500.0:
+                parser.error("a tree planting rectangle must be between 4 and 500 m on both axes (use --radius for a brush stroke)")
+    if arguments.command == "remove_trees":
+        has_at = arguments.at is not None
+        has_endpoints = arguments.start is not None or arguments.end is not None
+        if has_at == has_endpoints:
+            parser.error("remove_trees takes either --at X Z, or --from X Z --to X Z")
+        if has_endpoints and not (arguments.start is not None and arguments.end is not None):
+            parser.error("removing trees in a rectangle or brush stroke requires both --from and --to")
+        if arguments.radius is not None and (arguments.radius < 4.0 or arguments.radius > 300.0):
+            parser.error("--radius must be between 4 and 300 metres")
+        if has_endpoints and arguments.radius is None:
+            dx = abs(arguments.end[0] - arguments.start[0])
+            dz = abs(arguments.end[1] - arguments.start[1])
+            if dx < 4.0 or dz < 4.0 or dx > 500.0 or dz > 500.0:
+                parser.error("a tree removal rectangle must be between 4 and 500 m on both axes (use --radius for a brush stroke)")
 
 
 def add_command(commands, name: str, help: str, description: str | None = None) -> argparse.ArgumentParser:
@@ -1189,3 +1324,135 @@ specialization as game time advances.
 Examples:
   csai set_specialization farming --district "River Farms"
   csai set_specialization none --district "River Farms"'''
+
+
+TERRAIN_GUIDE = """\
+Inspect ground elevation, slope, water depth, sea level, ownership, natural
+resources and the landscaping soil tank. Works even before Landscaping unlocks.
+
+Choose one geometry:
+  --at X Z
+      Sample one point: ground elevation (plus raw terrain height when a road
+      or building flattens it), slope %, water depth, whether it is on an owned
+      tile, fertility, and forest coverage %.
+  --from X1 Z1 --to X2 Z2
+      Sample an elevation profile along a line (every 8 m), reporting start/end
+      heights, min/max/mean elevation, net grade %, max local slope %, water
+      crossings and an evenly spaced profile table.
+  --centre X Z [--width METRES]
+      Summarize a square area (default width 200 m, allowed 16 to 1920 m):
+      min/max/mean elevation, total relief, max slope %, water %, owned %,
+      fertile % and forest %.
+
+Pair with csai look --view terrain_heights to see elevation contour lines.
+
+Examples:
+  csai terrain --at 240 -120
+  csai terrain --from 100 -100 --to 400 -100
+  csai terrain --centre 200 0 --width 300"""
+
+
+TERRAFORM_GUIDE = """\
+Reshape terrain on tiles you own, or buy/dispose soil from the landscaping soil
+tank. Always check with --preview first to see exact cost, soil tank delta,
+height change, flood risk and any overlapping buildings or roads.
+
+Modes:
+  level         flatten terrain toward --height Y (defaults to ground height at
+                --at or --from)
+  raise         raise terrain by --delta METRES (0.25 to 100; required)
+  lower         lower terrain by --delta METRES (0.25 to 100; required)
+  soften        smooth rough terrain over --passes N passes (1 to 5; default 2)
+  slope         grade a smooth ramp from --from (--start-height Y1) to --to
+                (--end-height Y2); omitted endpoint heights sample the ground
+  buy_soil      fill the soil tank up to ~95% capacity (no geometry flags)
+  dispose_soil  empty the soil tank down to ~5% capacity (no geometry flags)
+
+Shapes (required for level, raise, lower, soften, slope):
+  --at X Z [--radius METRES]
+      Circular brush (default radius 50 m, allowed 16 to 250 m; not for slope).
+  --from X1 Z1 --to X2 Z2
+      Without --radius: axis-aligned rectangle (16 to 500 m per side).
+      With --radius METRES: rounded brush stroke along the segment (16 to 250 m).
+
+Grid and falloff:
+  Terraforming edits the game's 16 m terrain vertex grid with smooth falloff at
+  brush edges (raise/lower peak at --delta at the exact brush centre and taper
+  to 0 at the rim; level/slope hold a flat inner core and taper to the rim).
+  Reported heights are raw grid vertices; csai terrain shows the smooth
+  interpolated ground surface.
+
+Safety:
+  By default, terraforming refuses if buildings or surface/elevated roads sit
+  within the brush footprint (+8 m margin). Pass --force to override.
+  Lowering terrain below sea/water level triggers a flood-risk warning; water
+  flows in when game time advances.
+
+Pair with csai look --view terrain_heights to inspect updated contours.
+
+Examples:
+  csai terraform level --at 300 200 --radius 60 --preview
+  csai terraform raise --from 200 100 --to 320 180 --delta 4 --preview
+  csai terraform slope --from 200 100 --to 360 100 --radius 40 --preview
+  csai terraform soften --at 300 200 --radius 60 --passes 3
+  csai terraform buy_soil --preview"""
+
+
+TREE_TYPES_GUIDE = """\
+List base-game trees available for planting, their per-tree cost (typically ₡10),
+the default species used when --type is omitted, and the city's current tree
+count against the map limit.
+
+Examples:
+  csai tree_types"""
+
+
+PLANT_TREES_GUIDE = """\
+Plant one tree or a deterministic grove of trees on owned, dry, unblocked land
+to add forestry resources, reduce noise pollution, or beautify an area.
+
+Choose one shape:
+  --at X Z
+      Without --radius: plant a single tree at (X, Z).
+      With --radius METRES: plant a circular grove (radius 8 to 300 m).
+  --from X1 Z1 --to X2 Z2
+      Without --radius: plant a rectangular grove (4 to 500 m per side).
+      With --radius METRES: plant a brush stroke along the segment (8 to 300 m).
+
+Options:
+  --type NAME       base-game tree name from csai tree_types (optional; defaults
+                    to a standard base-game tree)
+  --spacing METRES  distance between trees in a grove (6 to 50 m; default 14 m;
+                    only for grove shapes)
+  --preview         check count, cost, skipped spots and fertile land overlap
+                    without planting
+
+Warning: planting trees permanently clears fertile farmland on any fertile cells
+they overlap! Check with csai terrain or --preview before planting near farms.
+
+Pair with csai look --view natural_resources to verify forest coverage.
+
+Examples:
+  csai plant_trees --at 300 200 --preview
+  csai plant_trees --type "Pine" --at 300 200 --radius 45 --spacing 14 --preview
+  csai plant_trees --from 200 100 --to 320 180 --spacing 12"""
+
+
+REMOVE_TREES_GUIDE = """\
+Remove trees on tiles you own inside a circle, rectangle or brush stroke.
+Trees that are outside owned tiles or currently burning are skipped.
+
+Choose one shape:
+  --at X Z [--radius METRES]
+      Circular brush (default radius 40 m, allowed 4 to 300 m).
+  --from X1 Z1 --to X2 Z2
+      Without --radius: axis-aligned rectangle (4 to 500 m per side).
+      With --radius METRES: brush stroke along the segment (4 to 300 m).
+
+Options:
+  --type NAME  only remove trees matching this species name from csai tree_types
+  --preview    report how many trees would be removed without changing the map
+
+Examples:
+  csai remove_trees --at 300 200 --radius 45 --preview
+  csai remove_trees --from 200 100 --to 320 180 --type "Pine" """.rstrip()

@@ -240,6 +240,37 @@ namespace CitiesSkylinesAI
             { "set_specialization", arguments => CsaiCommands.SetSpecialization(
                 specName: arguments.Text(0),
                 districtRef: arguments.Text(1)) },
+            { "terrain", arguments => CsaiCommands.InspectTerrain(
+                mode: arguments.Text(0),
+                a: arguments.Point(1),
+                b: string.IsNullOrEmpty(arguments.OptionalText(3)) ? (Vector2?)null : arguments.Point(3),
+                width: string.IsNullOrEmpty(arguments.OptionalText(5)) ? 0f : arguments.Number(5)) },
+            { "terraform", arguments => CsaiCommands.Terraform(
+                mode: arguments.Text(0),
+                shape: arguments.OptionalText(1),
+                start: string.IsNullOrEmpty(arguments.OptionalText(2)) ? (Vector2?)null : arguments.Point(2),
+                end: string.IsNullOrEmpty(arguments.OptionalText(4)) ? (Vector2?)null : arguments.Point(4),
+                radius: string.IsNullOrEmpty(arguments.OptionalText(6)) ? 0f : arguments.Number(6),
+                heightOrDelta: string.IsNullOrEmpty(arguments.OptionalText(7)) ? (float?)null : arguments.Number(7),
+                endHeight: string.IsNullOrEmpty(arguments.OptionalText(8)) ? (float?)null : arguments.Number(8),
+                force: arguments.Flag(9, "force", "safe"),
+                previewOnly: arguments.Flag(10, "preview", "apply")) },
+            { "tree_types", arguments => CsaiCommands.TreeTypes() },
+            { "plant_trees", arguments => CsaiCommands.PlantTrees(
+                treeType: arguments.OptionalText(0),
+                shape: arguments.Text(1),
+                start: arguments.Point(2),
+                end: string.IsNullOrEmpty(arguments.OptionalText(4)) ? (Vector2?)null : arguments.Point(4),
+                radius: string.IsNullOrEmpty(arguments.OptionalText(6)) ? 0f : arguments.Number(6),
+                spacing: string.IsNullOrEmpty(arguments.OptionalText(7)) ? 0f : arguments.Number(7),
+                previewOnly: arguments.Flag(8, "preview", "plant")) },
+            { "remove_trees", arguments => CsaiCommands.RemoveTrees(
+                shape: arguments.Text(0),
+                start: arguments.Point(1),
+                end: string.IsNullOrEmpty(arguments.OptionalText(3)) ? (Vector2?)null : arguments.Point(3),
+                radius: string.IsNullOrEmpty(arguments.OptionalText(5)) ? 0f : arguments.Number(5),
+                treeTypeFilter: arguments.OptionalText(6),
+                previewOnly: arguments.Flag(7, "preview", "remove")) },
         };
 
         private const int PortAttempts = 25;

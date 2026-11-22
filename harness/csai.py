@@ -20,6 +20,19 @@ from districts import (
 )
 from economy import format_cents, format_economy, format_signed_whole
 from inspect_object import format_inspect
+from terrain import (
+    DEFAULT_REMOVE_TREE_RADIUS,
+    DEFAULT_SOFTEN_PASSES,
+    DEFAULT_TERRAIN_AREA_WIDTH,
+    DEFAULT_TERRAFORM_RADIUS,
+    DEFAULT_TREE_SPACING,
+    SOIL_MODES,
+    format_plant_trees,
+    format_remove_trees,
+    format_terrain,
+    format_terraform,
+    format_tree_types,
+)
 from map_grid import (
     TILE_METRES,
     GroundArea,
@@ -1538,6 +1551,159 @@ def set_specialization(arguments: argparse.Namespace) -> str:
     return format_set_specialization(answer)
 
 
+def terrain(arguments: argparse.Namespace) -> str:
+    if arguments.at is not None:
+        answer = send("terrain", "point", arguments.at[0], arguments.at[1], "", "", "")
+    elif arguments.start is not None:
+        answer = send("terrain", "line", arguments.start[0], arguments.start[1], arguments.end[0], arguments.end[1], "")
+    else:
+        width = arguments.width if arguments.width is not None else DEFAULT_TERRAIN_AREA_WIDTH
+        answer = send("terrain", "area", arguments.centre[0], arguments.centre[1], "", "", width)
+    return format_terrain(answer)
+
+
+def terraform(arguments: argparse.Namespace) -> str:
+    mode = arguments.mode
+    if mode in SOIL_MODES:
+        shape = x1 = z1 = x2 = z2 = radius = height_or_delta = end_height = ""
+        force_flag = "safe"
+    else:
+        if arguments.at is not None:
+            shape = "circle"
+            x1, z1 = arguments.at
+            x2, z2 = "", ""
+            radius = str(arguments.radius if arguments.radius is not None else DEFAULT_TERRAFORM_RADIUS)
+        elif arguments.radius is not None:
+            shape = "stroke"
+            x1, z1 = arguments.start
+            x2, z2 = arguments.end
+            radius = str(arguments.radius)
+        else:
+            shape = "rect"
+            x1, z1 = arguments.start
+            x2, z2 = arguments.end
+            radius = ""
+
+        if mode == "level":
+            height_or_delta = "" if arguments.height is None else str(arguments.height)
+            end_height = ""
+        elif mode in ("raise", "lower"):
+            height_or_delta = str(arguments.delta)
+            end_height = ""
+        elif mode == "soften":
+            passes = arguments.passes if arguments.passes is not None else DEFAULT_SOFTEN_PASSES
+            height_or_delta = str(passes)
+            end_height = ""
+        else:  # slope
+            height_or_delta = "" if arguments.start_height is None else str(arguments.start_height)
+            end_height = "" if arguments.end_height is None else str(arguments.end_height)
+        force_flag = "force" if arguments.force else "safe"
+
+    action = "preview" if arguments.preview else "apply"
+    answer = send(
+        "terraform",
+        mode,
+        shape,
+        x1,
+        z1,
+        x2,
+        z2,
+        radius,
+        height_or_delta,
+        end_height,
+        force_flag,
+        action,
+    )
+    output = format_terraform(answer, preview=arguments.preview)
+    if not arguments.preview and not answer.get("applied") and answer.get("errors"):
+        raise GameError(output)
+    return output
+
+
+def tree_types(arguments: argparse.Namespace) -> str:
+    return format_tree_types(send("tree_types"))
+
+
+def plant_trees(arguments: argparse.Namespace) -> str:
+    if arguments.at is not None and arguments.radius is None:
+        shape = "single"
+        x1, z1 = arguments.at
+        x2, z2 = "", ""
+        radius = ""
+        spacing = ""
+    elif arguments.at is not None:
+        shape = "circle"
+        x1, z1 = arguments.at
+        x2, z2 = "", ""
+        radius = str(arguments.radius)
+        spacing = str(arguments.spacing if arguments.spacing is not None else DEFAULT_TREE_SPACING)
+    elif arguments.radius is not None:
+        shape = "stroke"
+        x1, z1 = arguments.start
+        x2, z2 = arguments.end
+        radius = str(arguments.radius)
+        spacing = str(arguments.spacing if arguments.spacing is not None else DEFAULT_TREE_SPACING)
+    else:
+        shape = "rect"
+        x1, z1 = arguments.start
+        x2, z2 = arguments.end
+        radius = ""
+        spacing = str(arguments.spacing if arguments.spacing is not None else DEFAULT_TREE_SPACING)
+
+    action = "preview" if arguments.preview else "plant"
+    answer = send(
+        "plant_trees",
+        arguments.tree_type or "",
+        shape,
+        x1,
+        z1,
+        x2,
+        z2,
+        radius,
+        spacing,
+        action,
+    )
+    output = format_plant_trees(answer, preview=arguments.preview)
+    if not arguments.preview and not answer.get("planted") and answer.get("errors"):
+        raise GameError(output)
+    return output
+
+
+def remove_trees(arguments: argparse.Namespace) -> str:
+    if arguments.at is not None:
+        shape = "circle"
+        x1, z1 = arguments.at
+        x2, z2 = "", ""
+        radius = str(arguments.radius if arguments.radius is not None else DEFAULT_REMOVE_TREE_RADIUS)
+    elif arguments.radius is not None:
+        shape = "stroke"
+        x1, z1 = arguments.start
+        x2, z2 = arguments.end
+        radius = str(arguments.radius)
+    else:
+        shape = "rect"
+        x1, z1 = arguments.start
+        x2, z2 = arguments.end
+        radius = ""
+
+    action = "preview" if arguments.preview else "remove"
+    answer = send(
+        "remove_trees",
+        shape,
+        x1,
+        z1,
+        x2,
+        z2,
+        radius,
+        arguments.tree_type or "",
+        action,
+    )
+    output = format_remove_trees(answer, preview=arguments.preview)
+    if not arguments.preview and not answer.get("removed") and answer.get("errors"):
+        raise GameError(output)
+    return output
+
+
 def table(headings: list[str], rows: list[list[str]]) -> list[str]:
     widths = [max(len(cell) for cell in column) for column in zip(headings, *rows)]
     return ["  " + "  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in [headings, *rows]]
@@ -1558,6 +1724,7 @@ COMMANDS = {
     "transit_lines": transit_lines,
     "districts": districts,
     "policies": policies,
+    "terrain": terrain,
     "create_transit_line": create_transit_line,
     "set_transit_line": set_transit_line,
     "delete_transit_line": delete_transit_line,
@@ -1566,6 +1733,10 @@ COMMANDS = {
     "rename_district": rename_district,
     "set_policy": set_policy,
     "set_specialization": set_specialization,
+    "terraform": terraform,
+    "tree_types": tree_types,
+    "plant_trees": plant_trees,
+    "remove_trees": remove_trees,
     "advance_time": advance_time,
     "network_types": network_types,
     "build_network": build_network,
