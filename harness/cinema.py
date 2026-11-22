@@ -232,7 +232,7 @@ class EvolutionRecorder:
 
     def on_advance_time_reply(self, answer: dict) -> None:
         milestones = answer.get("milestones") or []
-        milestone_name = milestones[-1] if milestones else None
+        milestone_name = milestones[-1].split(FIELD_SEPARATOR)[0] if milestones else None
         self.capture(force=bool(milestone_name), milestone=milestone_name)
 
 

@@ -761,7 +761,14 @@ function setLook(name) {
   window.dispatchEvent(new Event("resize"))
 }
 
+let latestRunCity = null
+
 function showCityAtScroll() {
+  const atBottom = innerHeight + scrollY >= document.documentElement.scrollHeight - 40
+  if (atBottom && latestRunCity) {
+    for (const gauge of document.querySelectorAll("[data-gauge]")) gauge.textContent = latestRunCity[gauge.dataset.gauge] ?? "–"
+    return
+  }
   let current = null
   for (const row of document.querySelectorAll(".step")) {
     if (row.offsetParent === null) continue
@@ -815,11 +822,20 @@ function stayAtEnd(timeline) {
   for (const picture of timeline.querySelectorAll("img")) if (!picture.complete) picture.addEventListener("load", toEnd, { once: true })
 }
 
+function updateSidebarLabel(run) {
+  const link = document.querySelector(`nav a[href="#${CSS.escape(run.id)}"] .label`)
+  if (!link) return
+  const population = run.city?.population ? `  ·  ${run.city.population} people` : ""
+  link.textContent = day(run.started) + population
+}
+
 function follow(shown, timeline, notesDrawer, videosDrawer) {
   setTimeout(async () => {
     if (!timeline.isConnected) return
     const run = await (await fetch(`/api/runs/${shown.id}`)).json()
     if (!timeline.isConnected) return
+    latestRunCity = run.city || null
+    updateSidebarLabel(run)
     const atEnd = innerHeight + scrollY >= document.documentElement.scrollHeight - NEAR_END
     const stepsChanged = showSteps(timeline, run.steps)
     const files = run.notes_files || []
@@ -836,12 +852,15 @@ function follow(shown, timeline, notesDrawer, videosDrawer) {
     if (tookEl) tookEl.textContent = took(run)
     if (landmarkCount(run) !== landmarkCount(shown)) showCity(run)
     if (atEnd && stepsChanged) stayAtEnd(timeline)
+    showCityAtScroll()
     if (run.live) follow(run, timeline, notesDrawer, videosDrawer)
   }, FOLLOW_MS)
 }
 
 async function showRun(id) {
   const run = await (await fetch(`/api/runs/${id}`)).json()
+  latestRunCity = run.city || null
+  updateSidebarLabel(run)
   const main = document.getElementById("run")
   main.replaceChildren(hero(run))
   showCity(run)
