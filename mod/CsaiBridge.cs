@@ -36,7 +36,8 @@ namespace CitiesSkylinesAI
                 previewOutPath: arguments.OptionalText(10),
                 previewTilt: string.IsNullOrEmpty(arguments.OptionalText(11)) ? (float?)null : arguments.Number(11),
                 previewRotation: string.IsNullOrEmpty(arguments.OptionalText(12)) ? (float?)null : arguments.Number(12),
-                previewPixels: string.IsNullOrEmpty(arguments.OptionalText(13)) ? 1536 : arguments.Integer(13)) },
+                previewPixels: string.IsNullOrEmpty(arguments.OptionalText(13)) ? 1536 : arguments.Integer(13),
+                zoning: arguments.OptionalText(14)) },
             { "upgrade_network_id", arguments => CsaiCommands.UpgradeNetworkById(
                 type: arguments.Text(0),
                 id: arguments.Integer(1),
@@ -45,7 +46,8 @@ namespace CitiesSkylinesAI
                 previewOutPath: arguments.OptionalText(4),
                 previewTilt: string.IsNullOrEmpty(arguments.OptionalText(5)) ? (float?)null : arguments.Number(5),
                 previewRotation: string.IsNullOrEmpty(arguments.OptionalText(6)) ? (float?)null : arguments.Number(6),
-                previewPixels: string.IsNullOrEmpty(arguments.OptionalText(7)) ? 1536 : arguments.Integer(7)) },
+                previewPixels: string.IsNullOrEmpty(arguments.OptionalText(7)) ? 1536 : arguments.Integer(7),
+                zoning: arguments.OptionalText(8)) },
             { "upgrade_network_at", arguments => CsaiCommands.UpgradeNetworkAt(
                 type: arguments.Text(0),
                 at: arguments.Point(1),
@@ -54,7 +56,8 @@ namespace CitiesSkylinesAI
                 previewOutPath: arguments.OptionalText(5),
                 previewTilt: string.IsNullOrEmpty(arguments.OptionalText(6)) ? (float?)null : arguments.Number(6),
                 previewRotation: string.IsNullOrEmpty(arguments.OptionalText(7)) ? (float?)null : arguments.Number(7),
-                previewPixels: string.IsNullOrEmpty(arguments.OptionalText(8)) ? 1536 : arguments.Integer(8)) },
+                previewPixels: string.IsNullOrEmpty(arguments.OptionalText(8)) ? 1536 : arguments.Integer(8),
+                zoning: arguments.OptionalText(9)) },
             { "reverse_road_id", arguments => CsaiCommands.ReverseRoadById(
                 id: arguments.Integer(0),
                 wholeLine: arguments.Flag(1, "line", "segment")) },

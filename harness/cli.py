@@ -7,6 +7,7 @@ STRAIGHT_DOWN = 90.0
 FACING_POSITIVE_Z = 0.0
 BULLDOZE_LAYERS = ("surface", "pipes", "tunnels")
 UPGRADE_LAYERS = ("surface", "tunnels")
+ZONING_SIDES = ("both", "left", "right", "none")
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -89,6 +90,7 @@ def add_action_commands(commands) -> None:
     network.add_argument("--elevation", type=float, metavar="METRES", help="flat height above or below terrain in 3 m steps (e.g. 12 for overpass, 36 for bridge, -12 for tunnel)")
     network.add_argument("--start-elevation", type=float, metavar="METRES", help="height at --from in 3 m steps for slopes and ramps (default 0)")
     network.add_argument("--end-elevation", type=float, metavar="METRES", help="height at --to in 3 m steps for slopes and ramps (default 0)")
+    network.add_argument("--zoning", choices=ZONING_SIDES, help="roadside zoning grid sides relative to build direction (default: both)")
     add_preview_arg(network, "report cost and problems without building")
     network.add_argument("--out", type=Path, metavar="FILE", help="with --preview, save a visual preview PNG showing the game's native 3D ghost overlay")
     network.add_argument("--tilt", type=float, metavar="DEGREES", help="camera tilt for --preview --out (default: 90° straight down on ground, 40° angled for bridges/tunnels)")
@@ -102,6 +104,7 @@ def add_action_commands(commands) -> None:
     upgrade_target.add_argument("--line", type=int, metavar="ID", help="line id or any segment id along a continuous line to upgrade together")
     add_point_arg(upgrade_target, "--at", "ground point on the network segment to upgrade")
     upgrade.add_argument("--layer", choices=UPGRADE_LAYERS, help="which layer to hit with --at (default: surface)")
+    upgrade.add_argument("--zoning", choices=ZONING_SIDES, help="set roadside zoning grid sides (default: keep current zoning; also works on same road type for ₡0)")
     add_preview_arg(upgrade, "report cost, collisions and demolished buildings without changing anything")
     upgrade.add_argument("--out", type=Path, metavar="FILE", help="with --preview, save a visual preview PNG showing the game's native 3D ghost overlay")
     upgrade.add_argument("--tilt", type=float, metavar="DEGREES", help="camera tilt for --preview --out")
@@ -464,6 +467,11 @@ underground as a tunnel. Check it first with --preview.
   Builds a ramp, slope or tunnel entrance between two heights (either omitted
   end defaults to 0 m). Cannot be combined with --elevation.
 
+--zoning both|left|right|none (optional, zoneable roads only)
+  Controls which sides of the road receive zoning cells (default: both). Left
+  and right are relative to the build direction from --from toward --to. Use
+  --zoning none for arterial roads where you do not want roadside buildings.
+
 --preview --out FILE.png (optional)
   Saves a screenshot showing the game's own native 3D ghost preview (blue when
   valid on the surface, green in underground or utility views, red when blocked,
@@ -518,6 +526,11 @@ Elevation, bridges and tunnels are preserved automatically. Upgrading charges
 only the positive cost difference (downgrades cost ₡0). Widening a road may
 demolish roadside zoned buildings, which are listed in the output. Upgrading
 allocates new segment ids, which the output reports.
+
+--zoning both|left|right|none (optional, zoneable roads only)
+  Changes which sides of the road have zoning cells (otherwise existing zoning
+  sides are preserved). You can also pass the road's current type with --zoning
+  to toggle zoning on or off in place for ₡0.
 
 Examples:
   csai upgrade_network "Four-Lane Road" --line 1684 --preview

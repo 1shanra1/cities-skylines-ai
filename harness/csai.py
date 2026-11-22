@@ -214,6 +214,7 @@ def build_network(arguments: argparse.Namespace) -> str:
         "" if arguments.tilt is None else str(arguments.tilt),
         "" if arguments.rotation is None else str(arguments.rotation),
         str(arguments.pixels) if image else "",
+        arguments.zoning or "",
     ]
     timeout = SCREENSHOT_REPLY_TIMEOUT_SECONDS if image else QUICK_REPLY_TIMEOUT_SECONDS
     answer = send(
@@ -251,6 +252,8 @@ def build_network(arguments: argparse.Namespace) -> str:
         ))
     if answer.get("curved"):
         lines.append(f"Bend corner: {format_point(answer['bend_x'], answer['bend_z'])}.")
+    if answer.get("zoning"):
+        lines.append(f"Roadside zoning: {answer['zoning']}.")
     if answer.get("estimate"):
         lines.append(answer["estimate"])
     if answer["errors"]:
@@ -298,6 +301,7 @@ def upgrade_network(arguments: argparse.Namespace) -> str:
         "" if arguments.tilt is None else str(arguments.tilt),
         "" if arguments.rotation is None else str(arguments.rotation),
         str(arguments.pixels) if image else "",
+        arguments.zoning or "",
     ]
     timeout = SCREENSHOT_REPLY_TIMEOUT_SECONDS if image else QUICK_REPLY_TIMEOUT_SECONDS
     if arguments.at:
@@ -319,6 +323,8 @@ def upgrade_network(arguments: argparse.Namespace) -> str:
         raise GameError(msg)
 
     lines = [upgrade_headline(answer, arguments.preview)]
+    if answer.get("zoning"):
+        lines.append(f"Roadside zoning: {answer['zoning']}.")
     if answer["one_way"] and answer["flow_start"] and answer["flow_end"]:
         verb = "Would flow" if arguments.preview else "One-way flow"
         lines.append(f"{verb}: junction {answer['flow_start']} → junction {answer['flow_end']}.")

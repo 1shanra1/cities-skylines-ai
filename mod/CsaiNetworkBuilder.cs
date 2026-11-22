@@ -13,6 +13,7 @@ namespace CitiesSkylinesAI
         public NetTool.ControlPoint Middle;
         public NetTool.ControlPoint End;
         public bool Curved;
+        public NetSegment.Flags2 ZoneGridFlags;
     }
 
     public struct NetworkOutcome
@@ -40,10 +41,11 @@ namespace CitiesSkylinesAI
         private const NetSegment.Flags RoadsThatCannotBeJoined = NetSegment.Flags.Untouchable;
         private const ushort NoRelocatedBuilding = 0;
 
-        public static NetworkPlan Plan(NetInfo info, Vector2 from, Vector2? bend, Vector2 to, float startElevation, float endElevation)
+        public static NetworkPlan Plan(NetInfo info, Vector2 from, Vector2? bend, Vector2 to, float startElevation, float endElevation, string zoning = "")
         {
             ValidateElevation(info, startElevation);
             ValidateElevation(info, endElevation);
+            NetSegment.Flags2 zoneFlags = ResolveZoneFlags(info, zoning);
 
             NetTool.ControlPoint start = PointUnder(info, from, startElevation, ignoreAll: false);
             NetTool.ControlPoint end = PointUnder(info, to, endElevation, ignoreAll: false);
@@ -59,7 +61,7 @@ namespace CitiesSkylinesAI
                 middle.m_direction = VectorUtils.NormalizeXZ(firstLeg);
                 end.m_direction = VectorUtils.NormalizeXZ(secondLeg);
                 middle.m_elevation = middleElevation;
-                return new NetworkPlan { Info = info, Start = start, Middle = middle, End = end, Curved = true };
+                return new NetworkPlan { Info = info, Start = start, Middle = middle, End = end, Curved = true, ZoneGridFlags = zoneFlags };
             }
 
             end.m_direction = VectorUtils.NormalizeXZ(end.m_position - start.m_position);
@@ -68,7 +70,61 @@ namespace CitiesSkylinesAI
             straightMiddle.m_segment = 0;
             straightMiddle.m_position = (start.m_position + end.m_position) * 0.5f;
             straightMiddle.m_elevation = (start.m_elevation + end.m_elevation) * 0.5f;
-            return new NetworkPlan { Info = info, Start = start, Middle = straightMiddle, End = end, Curved = false };
+            return new NetworkPlan { Info = info, Start = start, Middle = straightMiddle, End = end, Curved = false, ZoneGridFlags = zoneFlags };
+        }
+
+        public static bool SupportsZoning(NetInfo info)
+        {
+            return info != null && info.m_netAI is RoadAI road && road.m_enableZoning;
+        }
+
+        public static NetSegment.Flags2 ParseZoneFlags(string zoning)
+        {
+            if (string.IsNullOrEmpty(zoning))
+                return NetSegment.Flags2.ZoneBoth;
+            switch (zoning.ToLowerInvariant())
+            {
+                case "both": return NetSegment.Flags2.ZoneBoth;
+                case "left": return NetSegment.Flags2.ZoneLeft;
+                case "right": return NetSegment.Flags2.ZoneRight;
+                case "none": return NetSegment.Flags2.ZoneNone;
+                default: throw new ArgumentException($"unknown zoning '{zoning}' (expected both, left, right, or none)");
+            }
+        }
+
+        public static NetSegment.Flags2 ResolveZoneFlags(NetInfo info, string zoning)
+        {
+            NetSegment.Flags2 flags = ParseZoneFlags(zoning);
+            if (!string.IsNullOrEmpty(zoning) && !SupportsZoning(info))
+                throw new ArgumentException($"'{info.GetLocalizedTitle()}' does not have roadside zoning grids");
+            return flags;
+        }
+
+        public static NetSegment.Flags2 ZoneFlagsOf(NetSegment segment)
+        {
+            NetSegment.Flags2 bits = segment.m_flags2 & (NetSegment.Flags2.ZoneBoth | NetSegment.Flags2.ZoneNone);
+            if ((bits & NetSegment.Flags2.ZoneBoth) == NetSegment.Flags2.ZoneBoth)
+                return NetSegment.Flags2.ZoneBoth;
+            if ((bits & NetSegment.Flags2.ZoneLeft) != 0)
+                return NetSegment.Flags2.ZoneLeft;
+            if ((bits & NetSegment.Flags2.ZoneRight) != 0)
+                return NetSegment.Flags2.ZoneRight;
+            if ((bits & NetSegment.Flags2.ZoneNone) != 0)
+                return NetSegment.Flags2.ZoneNone;
+            return NetSegment.Flags2.ZoneBoth;
+        }
+
+        public static string ZoneLabel(NetSegment.Flags2 flags)
+        {
+            if ((flags & NetSegment.Flags2.ZoneBoth) == NetSegment.Flags2.ZoneBoth)
+                return "both";
+            if ((flags & NetSegment.Flags2.ZoneLeft) != 0)
+                return "left";
+            if ((flags & NetSegment.Flags2.ZoneRight) != 0)
+                return "right";
+            if ((flags & NetSegment.Flags2.ZoneNone) != 0)
+                return "none";
+            return "both";
         }
 
         public static NetworkOutcome Preview(NetworkPlan network)
@@ -160,24 +216,32 @@ namespace CitiesSkylinesAI
 
         private static NetworkOutcome Create(NetworkPlan network, bool test)
         {
-            NetTool.m_zoneGridFlags = NetSegment.Flags2.ZoneBoth;
-            FastList<NetTool.NodePosition> nodeBuffer = new FastList<NetTool.NodePosition>();
-            ToolBase.ToolErrors errors = NetTool.CreateNode(
-                network.Info, network.Start, network.Middle, network.End,
-                nodeBuffer, MaxSegmentsPerBuild,
-                test, testEnds: true, visualize: false, autoFix: true, needMoney: true,
-                invert: false, switchDir: false, NoRelocatedBuilding,
-                out ushort firstNode, out ushort lastNode, out ushort _, out int cost, out int productionRate);
-            string estimate = (network.Info.m_netAI.GetConstructionInfo(productionRate) ?? "").Trim();
-            return new NetworkOutcome
+            NetSegment.Flags2 previousZoneFlags = NetTool.m_zoneGridFlags;
+            NetTool.m_zoneGridFlags = network.ZoneGridFlags;
+            try
             {
-                Errors = CsaiToolErrors.Messages(errors),
-                CostCents = cost,
-                Estimate = estimate,
-                StartJunction = firstNode,
-                EndJunction = lastNode,
-                Levels = DetectLevels(network, nodeBuffer),
-            };
+                FastList<NetTool.NodePosition> nodeBuffer = new FastList<NetTool.NodePosition>();
+                ToolBase.ToolErrors errors = NetTool.CreateNode(
+                    network.Info, network.Start, network.Middle, network.End,
+                    nodeBuffer, MaxSegmentsPerBuild,
+                    test, testEnds: true, visualize: false, autoFix: true, needMoney: true,
+                    invert: false, switchDir: false, NoRelocatedBuilding,
+                    out ushort firstNode, out ushort lastNode, out ushort _, out int cost, out int productionRate);
+                string estimate = (network.Info.m_netAI.GetConstructionInfo(productionRate) ?? "").Trim();
+                return new NetworkOutcome
+                {
+                    Errors = CsaiToolErrors.Messages(errors),
+                    CostCents = cost,
+                    Estimate = estimate,
+                    StartJunction = firstNode,
+                    EndJunction = lastNode,
+                    Levels = DetectLevels(network, nodeBuffer),
+                };
+            }
+            finally
+            {
+                NetTool.m_zoneGridFlags = previousZoneFlags;
+            }
         }
 
         private static string[] DetectLevels(NetworkPlan network, FastList<NetTool.NodePosition> nodeBuffer)

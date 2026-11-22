@@ -49,6 +49,7 @@ namespace CitiesSkylinesAI
             bool hasPriorityRoad = (info.m_vehicleTypes & (VehicleInfo.VehicleType.Car | VehicleInfo.VehicleType.Tram | VehicleInfo.VehicleType.Trolleybus)) != 0;
             bool canTogglePriority = false;
             bool priorityRoad = hasPriorityRoad && networks.IsPriorityRoad(id, out canTogglePriority);
+            string zoning = CsaiNetworkBuilder.SupportsZoning(info) ? CsaiNetworkBuilder.ZoneLabel(CsaiNetworkBuilder.ZoneFlagsOf(segment)) : "";
 
             bool forwardOnly = info.m_hasForwardVehicleLanes && !info.m_hasBackwardVehicleLanes;
             bool backwardOnly = info.m_hasBackwardVehicleLanes && !info.m_hasForwardVehicleLanes;
@@ -99,6 +100,7 @@ namespace CitiesSkylinesAI
                 "has_priority_road", hasPriorityRoad,
                 "priority_road", priorityRoad,
                 "can_toggle_priority", canTogglePriority,
+                "zoning", zoning,
                 "junctions", junctions,
                 "problems", problems.ToArray());
         }

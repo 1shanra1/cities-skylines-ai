@@ -192,6 +192,8 @@ def format_segment(answer: dict) -> str:
         state = "yes" if answer["priority_road"] else "no"
         note = "" if answer["can_toggle_priority"] else " (cannot be toggled)"
         lines.append(f"Priority road: {state}{note}")
+    if answer.get("zoning"):
+        lines.append(f"Zoning: {answer['zoning']}")
 
     lines += ["", "Junctions:"]
     for row in answer["junctions"]:

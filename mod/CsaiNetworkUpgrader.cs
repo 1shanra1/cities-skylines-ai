@@ -20,6 +20,7 @@ namespace CitiesSkylinesAI
         public NetTool.ControlPoint Middle;
         public NetTool.ControlPoint End;
         public bool Invert;
+        public NetSegment.Flags2 ZoneGridFlags;
         public string OldType;
         public string Level;
     }
@@ -32,6 +33,7 @@ namespace CitiesSkylinesAI
         public string StreetName;
         public string OldType;
         public string Level;
+        public string Zoning;
         public bool TargetIsOneWay;
         public ushort FlowStartJunction;
         public ushort FlowEndJunction;
@@ -58,20 +60,20 @@ namespace CitiesSkylinesAI
         private const int MaxLineSegments = 500;
         private const ushort NoRelocatedBuilding = 0;
 
-        public static UpgradePlan PlanById(NetInfo targetInfo, ushort seedId, bool wholeLine)
+        public static UpgradePlan PlanById(NetInfo targetInfo, ushort seedId, bool wholeLine, string zoning = "")
         {
             ResolvedTarget resolved = CsaiTargets.RawSegment(seedId);
             if (!resolved.Found)
                 return NotFound();
-            return BuildPlan(targetInfo, resolved.Id, wholeLine);
+            return BuildPlan(targetInfo, resolved.Id, wholeLine, zoning);
         }
 
-        public static UpgradePlan PlanAt(NetInfo targetInfo, Vector2 spot, TargetLayer layer)
+        public static UpgradePlan PlanAt(NetInfo targetInfo, Vector2 spot, TargetLayer layer, string zoning = "")
         {
             ResolvedTarget resolved = CsaiTargets.SegmentAt(spot, layer);
             if (!resolved.Found)
                 return NotFound();
-            return BuildPlan(targetInfo, resolved.Id, wholeLine: false);
+            return BuildPlan(targetInfo, resolved.Id, wholeLine: false, zoning);
         }
 
         public static string ReverseById(ushort seedId, bool wholeLine)
@@ -158,15 +160,23 @@ namespace CitiesSkylinesAI
                 }
 
                 BuildControlPoints(seg.Info, segId, out NetTool.ControlPoint start, out NetTool.ControlPoint middle, out NetTool.ControlPoint end);
-                NetTool.m_zoneGridFlags = NetSegment.Flags2.ZoneBoth;
-                ToolBase.ToolErrors testErrors = NetTool.CreateNode(
-                    seg.Info, start, middle, end,
-                    new FastList<NetTool.NodePosition>(), 1000,
-                    test: true, testEnds: true, visualize: false, autoFix: true, needMoney: false,
-                    invert: false, switchDir: true, NoRelocatedBuilding,
-                    out ushort _, out ushort _, out ushort _, out int _, out int _);
-                if (testErrors != ToolBase.ToolErrors.None)
-                    AddUnique(errors, CsaiToolErrors.Messages(testErrors));
+                NetSegment.Flags2 previousZone = NetTool.m_zoneGridFlags;
+                NetTool.m_zoneGridFlags = CsaiNetworkBuilder.ZoneFlagsOf(seg);
+                try
+                {
+                    ToolBase.ToolErrors testErrors = NetTool.CreateNode(
+                        seg.Info, start, middle, end,
+                        new FastList<NetTool.NodePosition>(), 1000,
+                        test: true, testEnds: true, visualize: false, autoFix: true, needMoney: false,
+                        invert: false, switchDir: true, NoRelocatedBuilding,
+                        out ushort _, out ushort _, out ushort _, out int _, out int _);
+                    if (testErrors != ToolBase.ToolErrors.None)
+                        AddUnique(errors, CsaiToolErrors.Messages(testErrors));
+                }
+                finally
+                {
+                    NetTool.m_zoneGridFlags = previousZone;
+                }
             }
 
             ushort oldFlowStart = baseCount > 0 ? ordered[0].FromNode : (ushort)0;
@@ -207,17 +217,25 @@ namespace CitiesSkylinesAI
 
                 NetSegment seg = networks.m_segments.m_buffer[segId];
                 BuildControlPoints(seg.Info, segId, out NetTool.ControlPoint start, out NetTool.ControlPoint middle, out NetTool.ControlPoint end);
-                NetTool.m_zoneGridFlags = NetSegment.Flags2.ZoneBoth;
-                ToolBase.ToolErrors err = NetTool.CreateNode(
-                    seg.Info, start, middle, end,
-                    new FastList<NetTool.NodePosition>(), 1000,
-                    test: false, testEnds: true, visualize: false, autoFix: true, needMoney: false,
-                    invert: false, switchDir: true, NoRelocatedBuilding,
-                    out ushort _, out ushort _, out ushort newSeg, out int _, out int _);
-                if (err != ToolBase.ToolErrors.None)
-                    AddUnique(errors, CsaiToolErrors.Messages(err));
-                if (newSeg != 0)
-                    newIds.Add(newSeg);
+                NetSegment.Flags2 previousZone = NetTool.m_zoneGridFlags;
+                NetTool.m_zoneGridFlags = CsaiNetworkBuilder.ZoneFlagsOf(seg);
+                try
+                {
+                    ToolBase.ToolErrors err = NetTool.CreateNode(
+                        seg.Info, start, middle, end,
+                        new FastList<NetTool.NodePosition>(), 1000,
+                        test: false, testEnds: true, visualize: false, autoFix: true, needMoney: false,
+                        invert: false, switchDir: true, NoRelocatedBuilding,
+                        out ushort _, out ushort _, out ushort newSeg, out int _, out int _);
+                    if (err != ToolBase.ToolErrors.None)
+                        AddUnique(errors, CsaiToolErrors.Messages(err));
+                    if (newSeg != 0)
+                        newIds.Add(newSeg);
+                }
+                finally
+                {
+                    NetTool.m_zoneGridFlags = previousZone;
+                }
             }
 
             return CsaiJson.Ok(
@@ -291,19 +309,27 @@ namespace CitiesSkylinesAI
             {
                 UpgradeStep step = plan.Steps[i];
                 BuildControlPoints(step.EffectiveInfo, step.SegmentId, out NetTool.ControlPoint start, out NetTool.ControlPoint middle, out NetTool.ControlPoint end);
-                NetTool.m_zoneGridFlags = NetSegment.Flags2.ZoneBoth;
-                ToolBase.ToolErrors err = NetTool.CreateNode(
-                    step.EffectiveInfo, start, middle, end,
-                    new FastList<NetTool.NodePosition>(), 1000,
-                    test: false, testEnds: true, visualize: false, autoFix: true, needMoney: true,
-                    invert: step.Invert, switchDir: false, NoRelocatedBuilding,
-                    out ushort _, out ushort _, out ushort newSegment, out int stepCost, out int _);
-                if (err != ToolBase.ToolErrors.None)
-                    AddUnique(runtimeErrors, CsaiToolErrors.Messages(err));
-                if (newSegment != 0)
-                    newIds.Add(newSegment);
-                if (stepCost > 0)
-                    chargedCost += stepCost;
+                NetSegment.Flags2 previousZone = NetTool.m_zoneGridFlags;
+                NetTool.m_zoneGridFlags = step.ZoneGridFlags;
+                try
+                {
+                    ToolBase.ToolErrors err = NetTool.CreateNode(
+                        step.EffectiveInfo, start, middle, end,
+                        new FastList<NetTool.NodePosition>(), 1000,
+                        test: false, testEnds: true, visualize: false, autoFix: true, needMoney: true,
+                        invert: step.Invert, switchDir: false, NoRelocatedBuilding,
+                        out ushort _, out ushort _, out ushort newSegment, out int stepCost, out int _);
+                    if (err != ToolBase.ToolErrors.None)
+                        AddUnique(runtimeErrors, CsaiToolErrors.Messages(err));
+                    if (newSegment != 0)
+                        newIds.Add(newSegment);
+                    if (stepCost > 0)
+                        chargedCost += stepCost;
+                }
+                finally
+                {
+                    NetTool.m_zoneGridFlags = previousZone;
+                }
             }
 
             return new UpgradeOutcome
@@ -431,8 +457,11 @@ namespace CitiesSkylinesAI
             return 0;
         }
 
-        private static UpgradePlan BuildPlan(NetInfo targetInfo, ushort seedId, bool wholeLine)
+        private static UpgradePlan BuildPlan(NetInfo targetInfo, ushort seedId, bool wholeLine, string zoning)
         {
+            NetSegment.Flags2? explicitZoneFlags = string.IsNullOrEmpty(zoning)
+                ? (NetSegment.Flags2?)null
+                : CsaiNetworkBuilder.ResolveZoneFlags(targetInfo, zoning);
             NetManager networks = Singleton<NetManager>.instance;
             NetSegment seed = networks.m_segments.m_buffer[seedId];
             string streetName = networks.GetSegmentName(seedId);
@@ -495,6 +524,7 @@ namespace CitiesSkylinesAI
                     invert = desiredFinalInvert ^ oldHasInvert;
                 }
 
+                NetSegment.Flags2 stepZoneFlags = explicitZoneFlags ?? CsaiNetworkBuilder.ZoneFlagsOf(seg);
                 steps.Add(new UpgradeStep
                 {
                     SegmentId = item.SegmentId,
@@ -503,6 +533,7 @@ namespace CitiesSkylinesAI
                     Middle = middle,
                     End = end,
                     Invert = invert,
+                    ZoneGridFlags = stepZoneFlags,
                     OldType = CsaiNetworkNames.Of(oldInfo),
                     Level = CsaiNetworkNames.LevelOf(oldInfo),
                 });
@@ -540,6 +571,7 @@ namespace CitiesSkylinesAI
                 StreetName = streetName,
                 OldType = oldType,
                 Level = level,
+                Zoning = explicitZoneFlags.HasValue ? CsaiNetworkBuilder.ZoneLabel(explicitZoneFlags.Value) : "",
                 TargetIsOneWay = targetOneWay,
                 FlowStartJunction = flowStart,
                 FlowEndJunction = flowEnd,
@@ -550,15 +582,34 @@ namespace CitiesSkylinesAI
 
         private static ToolBase.ToolErrors TestStep(UpgradeStep step, bool needMoney, out int cost)
         {
-            NetTool.m_zoneGridFlags = NetSegment.Flags2.ZoneBoth;
-            ToolBase.ToolErrors errors = NetTool.CreateNode(
-                step.EffectiveInfo, step.Start, step.Middle, step.End,
-                new FastList<NetTool.NodePosition>(), 1000,
-                test: true, testEnds: true, visualize: false, autoFix: true, needMoney: needMoney,
-                invert: step.Invert, switchDir: false, NoRelocatedBuilding,
-                out ushort _, out ushort _, out ushort _, out cost, out int _);
-            errors |= step.EffectiveInfo.m_netAI.CanUpgradeFrom(step.SegmentId);
-            return errors;
+            NetManager networks = Singleton<NetManager>.instance;
+            NetSegment.Flags2 originalSegFlags2 = networks.m_segments.m_buffer[step.SegmentId].m_flags2;
+            NetSegment.Flags2 currentZone = CsaiNetworkBuilder.ZoneFlagsOf(networks.m_segments.m_buffer[step.SegmentId]);
+            bool flipSingleSide = step.EffectiveInfo == networks.m_segments.m_buffer[step.SegmentId].Info
+                && ((currentZone == NetSegment.Flags2.ZoneLeft && step.ZoneGridFlags == NetSegment.Flags2.ZoneRight)
+                    || (currentZone == NetSegment.Flags2.ZoneRight && step.ZoneGridFlags == NetSegment.Flags2.ZoneLeft));
+
+            NetSegment.Flags2 previousZone = NetTool.m_zoneGridFlags;
+            NetTool.m_zoneGridFlags = step.ZoneGridFlags;
+            if (flipSingleSide)
+                networks.m_segments.m_buffer[step.SegmentId].m_flags2 = (originalSegFlags2 & ~NetSegment.Flags2.ZoneBoth) | NetSegment.Flags2.ZoneNone;
+            try
+            {
+                ToolBase.ToolErrors errors = NetTool.CreateNode(
+                    step.EffectiveInfo, step.Start, step.Middle, step.End,
+                    new FastList<NetTool.NodePosition>(), 1000,
+                    test: true, testEnds: true, visualize: false, autoFix: true, needMoney: needMoney,
+                    invert: step.Invert, switchDir: false, NoRelocatedBuilding,
+                    out ushort _, out ushort _, out ushort _, out cost, out int _);
+                errors |= step.EffectiveInfo.m_netAI.CanUpgradeFrom(step.SegmentId);
+                return errors;
+            }
+            finally
+            {
+                if (flipSingleSide)
+                    networks.m_segments.m_buffer[step.SegmentId].m_flags2 = originalSegFlags2;
+                NetTool.m_zoneGridFlags = previousZone;
+            }
         }
 
         private static OrderedSegment DefaultOrientation(ushort segId, NetSegment seg)

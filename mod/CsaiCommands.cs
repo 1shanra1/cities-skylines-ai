@@ -66,7 +66,8 @@ namespace CitiesSkylinesAI
             string previewOutPath = "",
             float? previewTilt = null,
             float? previewRotation = null,
-            int previewPixels = 1536)
+            int previewPixels = 1536,
+            string zoning = "")
         {
             bool captureImage = !string.IsNullOrEmpty(previewOutPath);
             if (captureImage && !previewOnly)
@@ -80,7 +81,7 @@ namespace CitiesSkylinesAI
             NetworkOutcome outcome = default;
             CsaiSimulationThread.Run(() =>
             {
-                network = CsaiNetworkBuilder.Plan(CsaiNetworks.Find(type), from, bend, to, startElevation, endElevation);
+                network = CsaiNetworkBuilder.Plan(CsaiNetworks.Find(type), from, bend, to, startElevation, endElevation, zoning);
                 outcome = previewOnly ? CsaiNetworkBuilder.Preview(network) : CsaiNetworkBuilder.Build(network);
                 return 0;
             });
@@ -116,6 +117,7 @@ namespace CitiesSkylinesAI
                 "errors", outcome.Errors,
                 "cost_cents", outcome.CostCents,
                 "estimate", outcome.Estimate ?? "",
+                "zoning", string.IsNullOrEmpty(zoning) ? "" : CsaiNetworkBuilder.ZoneLabel(network.ZoneGridFlags),
                 "levels", outcome.Levels,
                 "start_x", (double)network.Start.m_position.x,
                 "start_z", (double)network.Start.m_position.z,
@@ -220,13 +222,14 @@ namespace CitiesSkylinesAI
             string previewOutPath = "",
             float? previewTilt = null,
             float? previewRotation = null,
-            int previewPixels = 1536)
+            int previewPixels = 1536,
+            string zoning = "")
         {
             if (id <= 0 || id > ushort.MaxValue)
                 return CsaiJson.Ok("found", false);
             return RunUpgradeNetwork(
                 type,
-                targetInfo => CsaiNetworkUpgrader.PlanById(targetInfo, (ushort)id, wholeLine),
+                targetInfo => CsaiNetworkUpgrader.PlanById(targetInfo, (ushort)id, wholeLine, zoning),
                 previewOnly,
                 previewOutPath,
                 previewTilt,
@@ -242,11 +245,12 @@ namespace CitiesSkylinesAI
             string previewOutPath = "",
             float? previewTilt = null,
             float? previewRotation = null,
-            int previewPixels = 1536)
+            int previewPixels = 1536,
+            string zoning = "")
         {
             return RunUpgradeNetwork(
                 type,
-                targetInfo => CsaiNetworkUpgrader.PlanAt(targetInfo, at, layer),
+                targetInfo => CsaiNetworkUpgrader.PlanAt(targetInfo, at, layer, zoning),
                 previewOnly,
                 previewOutPath,
                 previewTilt,
@@ -335,6 +339,7 @@ namespace CitiesSkylinesAI
                 "old_type", plan.OldType,
                 "new_type", plan.TargetInfo.GetLocalizedTitle(),
                 "level", plan.Level,
+                "zoning", plan.Zoning ?? "",
                 "one_way", plan.TargetIsOneWay,
                 "flow_start", (int)plan.FlowStartJunction,
                 "flow_end", (int)plan.FlowEndJunction,
