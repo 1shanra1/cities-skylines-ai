@@ -1,3 +1,4 @@
+import argparse
 import base64
 import io
 import json
@@ -766,5 +767,10 @@ class Viewer(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print(f"Runs viewer: http://localhost:{PORT}")
-    ThreadingHTTPServer(("127.0.0.1", PORT), Viewer).serve_forever()
+    parser = argparse.ArgumentParser(description="Serve the Cities: Skylines AI Runs Viewer.")
+    parser.add_argument("--host", default="127.0.0.1", help="interface to bind (default 127.0.0.1; use 0.0.0.0 or Tailscale IP for remote access)")
+    parser.add_argument("--port", type=int, default=PORT, help=f"port to bind (default {PORT})")
+    args = parser.parse_args()
+    display_host = "localhost" if args.host in ("127.0.0.1", "0.0.0.0") else args.host
+    print(f"Runs viewer: http://{display_host}:{args.port} (bound to {args.host}:{args.port})", flush=True)
+    ThreadingHTTPServer((args.host, args.port), Viewer).serve_forever()
