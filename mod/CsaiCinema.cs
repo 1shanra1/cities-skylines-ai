@@ -66,14 +66,15 @@ namespace CitiesSkylinesAI
                 for (int i = 1; i < buildings.Length; i++)
                 {
                     Building b = buildings[i];
-                    if ((b.m_flags & Building.Flags.Created) == 0 || (b.m_flags & Building.Flags.Deleted) != 0)
+                    if ((b.m_flags & (Building.Flags.Created | Building.Flags.Deleted)) != Building.Flags.Created)
                         continue;
                     if ((b.m_flags & Building.Flags.Untouchable) != 0)
                         continue;
                     if (b.Info == null || b.Info.m_buildingAI == null)
                         continue;
-                    // Skip map-authored road/bridge pillars and dummy props (base BuildingAI or DummyBuildingAI)
-                    if (b.Info.m_buildingAI is DummyBuildingAI || b.Info.m_buildingAI.GetType() == typeof(BuildingAI))
+                    // Count only real city buildings (zoned PrivateBuildingAI or placed PlayerBuildingAI),
+                    // skipping map ruins, highway/bridge pillars, and decorative props.
+                    if (!(b.Info.m_buildingAI is PrivateBuildingAI || b.Info.m_buildingAI is PlayerBuildingAI))
                         continue;
                     Vector3 pos = b.m_position;
                     if (areas.PointOutOfArea(pos))
