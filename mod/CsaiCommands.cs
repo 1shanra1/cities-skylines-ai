@@ -983,6 +983,11 @@ namespace CitiesSkylinesAI
             return CsaiSimulationThread.Run(() => CsaiTrees.RemoveTrees(shape, start, end, radius, treeTypeFilter, previewOnly));
         }
 
+        public static string History(string metricsCsv, int points)
+        {
+            return CsaiSimulationThread.Run(() => CsaiStatistics.History(metricsCsv, points));
+        }
+
         private static string FormatBulldoze(BulldozeOutcome outcome, bool previewOnly)
         {
             return CsaiJson.Ok(

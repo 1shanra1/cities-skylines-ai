@@ -19,6 +19,7 @@ from districts import (
     format_set_specialization,
 )
 from economy import format_cents, format_economy, format_signed_whole
+from history import MAX_HISTORY_POINTS, format_history
 from inspect_object import format_inspect
 from terrain import (
     DEFAULT_REMOVE_TREE_RADIUS,
@@ -1704,6 +1705,13 @@ def remove_trees(arguments: argparse.Namespace) -> str:
     return output
 
 
+def history(arguments: argparse.Namespace) -> str:
+    if arguments.points < 1 or arguments.points > MAX_HISTORY_POINTS:
+        raise GameError(f"--points must be between 1 and {MAX_HISTORY_POINTS}")
+    metrics_csv = ",".join(arguments.metrics) if arguments.metrics else ""
+    return format_history(send("history", metrics_csv, arguments.points))
+
+
 def table(headings: list[str], rows: list[list[str]]) -> list[str]:
     widths = [max(len(cell) for cell in column) for column in zip(headings, *rows)]
     return ["  " + "  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in [headings, *rows]]
@@ -1725,6 +1733,7 @@ COMMANDS = {
     "districts": districts,
     "policies": policies,
     "terrain": terrain,
+    "history": history,
     "create_transit_line": create_transit_line,
     "set_transit_line": set_transit_line,
     "delete_transit_line": delete_transit_line,

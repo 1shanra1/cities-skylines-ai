@@ -271,6 +271,9 @@ namespace CitiesSkylinesAI
                 radius: string.IsNullOrEmpty(arguments.OptionalText(5)) ? 0f : arguments.Number(5),
                 treeTypeFilter: arguments.OptionalText(6),
                 previewOnly: arguments.Flag(7, "preview", "remove")) },
+            { "history", arguments => CsaiCommands.History(
+                metricsCsv: arguments.OptionalText(0),
+                points: string.IsNullOrEmpty(arguments.OptionalText(1)) ? 16 : arguments.Integer(1)) },
         };
 
         private const int PortAttempts = 25;

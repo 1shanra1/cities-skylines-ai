@@ -101,6 +101,10 @@ def add_view_commands(commands) -> None:
     add_point_arg(terrain_cmd, "--centre", "centre of a square area to summarize terrain stats")
     terrain_cmd.add_argument("--width", type=float, metavar="METRES", help="width of the square area with --centre (16 to 1920 m; default 200)")
 
+    history_cmd = add_command(commands, "history", "historical city statistics trends and dated time-series (City Statistics panel)", HISTORY_GUIDE)
+    history_cmd.add_argument("metrics", nargs="*", metavar="METRIC", help="optional metric slugs or names to plot as a dated table (omit for overview of all 22 metrics)")
+    history_cmd.add_argument("--points", type=int, default=16, metavar="N", help="number of evenly spaced time points to show (1 to 256; default 16)")
+
 
 def add_action_commands(commands) -> None:
     advance = add_command(commands, "advance_time", "let game time pass, then pause again")
@@ -1456,3 +1460,30 @@ Options:
 Examples:
   csai remove_trees --at 300 200 --radius 45 --preview
   csai remove_trees --from 200 100 --to 320 180 --type "Pine" """.rstrip()
+
+
+HISTORY_GUIDE = """\
+Read the game's 22 built-in City Statistics historical graphs to spot trends
+over time (population growth, birth/death waves, employment, education, taxes
+vs expenses, treasury, and imported vs exported goods).
+
+Without metric arguments, prints a compact overview table of all 22 base-game
+metrics showing start, min, max, latest, and net change across recorded history.
+
+Pass one or more metric slugs (or names) to print a dated side-by-side
+time-series table:
+  Economy:      treasury, budget, value, taxation
+  Demographics: population, moving, birth, death
+  Jobs & Ed:    employment, jobs, education, students
+  Tourism:      tourist, tourist_income, happiness
+  Zoning:       residential, commercial, industry, office
+  Trade/Safety: imported_goods, exported_goods, prisoners
+
+Options:
+  --points N    number of evenly spaced dates to show (1 to 256; default 16)
+
+Examples:
+  csai history
+  csai history population birth death
+  csai history taxation budget treasury --points 24
+  csai history imported_goods exported_goods"""
