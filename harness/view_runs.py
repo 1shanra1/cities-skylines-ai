@@ -533,8 +533,27 @@ def asset_names() -> set[str]:
     return {asset.name for asset in ASSETS.iterdir() if asset.suffix in ASSET_TYPES}
 
 
+VIDEO_FILES = {
+    "evolution": "evolution.mp4",
+    "walkthrough": "walkthrough.mp4",
+}
+
+
+def run_videos(run_id: str) -> dict[str, str]:
+    folder = RUNS / run_id
+    found = {}
+    for key, filename in VIDEO_FILES.items():
+        path = folder / filename
+        if path.is_file():
+            found[key] = f"/media/{run_id}/{filename}?v={path.stat().st_mtime_ns}"
+    return found
+
+
 def run_page(run: dict) -> dict:
-    return {key: value for key, value in run.items() if key != "images"} | {"live": still_running(run)}
+    return {key: value for key, value in run.items() if key != "images"} | {
+        "live": still_running(run),
+        "videos": run_videos(run["id"]),
+    }
 
 
 def still_running(run: dict) -> bool:
@@ -556,6 +575,12 @@ class Viewer(BaseHTTPRequestHandler):
             self.reply_json([run_summary(read_run(run_id)) for run_id in known])
         elif len(parts) == 3 and parts[:2] == ["api", "runs"] and parts[2] in known:
             self.reply_json(run_page(read_run(parts[2])))
+        elif len(parts) == 3 and parts[0] == "media" and parts[1] in known and parts[2] in VIDEO_FILES.values():
+            media_path = RUNS / parts[1] / parts[2]
+            if not media_path.is_file():
+                self.send_error(404)
+            else:
+                self.reply_video(media_path)
         elif len(parts) == 3 and parts[0] in ("images", "thumbnails") and parts[1] in known and parts[2].isdigit():
             run, index = read_run(parts[1]), int(parts[2])
             if index >= len(run["images"]):
@@ -567,6 +592,37 @@ class Viewer(BaseHTTPRequestHandler):
                 self.reply("image/jpeg", thumbnail(parts[1], index, modified))
         else:
             self.send_error(404)
+
+    def reply_video(self, path: Path) -> None:
+        size = path.stat().st_size
+        range_header = self.headers.get("Range")
+        if range_header and range_header.startswith("bytes="):
+            start_str, _, end_str = range_header[6:].partition("-")
+            start = int(start_str) if start_str else 0
+            end = int(end_str) if end_str else size - 1
+            end = min(end, size - 1)
+            if start > end or start >= size:
+                self.send_error(416)
+                return
+            length = end - start + 1
+            with path.open("rb") as handle:
+                handle.seek(start)
+                chunk = handle.read(length)
+            self.send_response(206)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.send_header("Content-Length", str(length))
+            self.end_headers()
+            self.wfile.write(chunk)
+            return
+        body = path.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", "video/mp4")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def reply_json(self, value) -> None:
         self.reply("application/json", json.dumps(value).encode())

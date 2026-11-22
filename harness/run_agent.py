@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from agents import AGENTS, AgentCli, AgentRun
+from cinema import CinemaError, EvolutionRecorder, build_evolution_video, record_walkthrough
 from csai import BAILOUT_FILE, MOD_HOST_VARIABLE, MOD_PORT_VARIABLE
 from problems import STATE_FOLDER_VARIABLE
 from sandbox import (
@@ -327,10 +328,12 @@ def run_agent(
     existing_details: dict | None = None,
     fresh_context: bool = False,
     timeout_seconds: float | None = None,
+    evolution: EvolutionRecorder | None = None,
 ) -> tuple[int, bool]:
     session_num = len((existing_details or {}).get("sessions") or [1]) + 1 if resuming else 1
     container_name = f"csai-{folders.run_id}-s{session_num}" if resuming else f"csai-{folders.run_id}"
-    with GameBridge() as bridge:
+    on_advance = evolution.on_advance_time_reply if evolution is not None else None
+    with GameBridge(on_advance_time=on_advance) as bridge:
         command = sandbox_command(agent, run, folders, bridge.host, bridge.port, container_name)
         if resuming:
             assert existing_details is not None
@@ -411,6 +414,7 @@ def run_with_optional_duration(
     resuming: bool = False,
     existing_details: dict | None = None,
     fresh_context: bool = False,
+    evolution: EvolutionRecorder | None = None,
 ) -> int:
     if duration_minutes is None:
         exit_code, _ = run_agent(
@@ -420,6 +424,7 @@ def run_with_optional_duration(
             resuming=resuming,
             existing_details=existing_details,
             fresh_context=fresh_context,
+            evolution=evolution,
         )
         return exit_code
 
@@ -444,6 +449,7 @@ def run_with_optional_duration(
             existing_details=details,
             fresh_context=use_fresh,
             timeout_seconds=remaining,
+            evolution=evolution,
         )
         elapsed_turn = time.monotonic() - t0
         details = load_run_details(folders.logs)
@@ -508,8 +514,35 @@ def run_with_optional_duration(
         existing_details=details,
         fresh_context=use_fresh,
         timeout_seconds=WRAP_UP_GRACE_SECONDS,
+        evolution=evolution,
     )
     return wrap_code
+
+
+def finalize_cinema(folders: RunFolders, evolution: EvolutionRecorder | None) -> None:
+    if evolution is None:
+        return
+    try:
+        wait_for_game_stats(folders, wait_seconds=45.0)
+    except GameNotReady:
+        return
+    if evolution._manifest.get("frames"):
+        evolution.capture(force=True)
+    frame_count = len(evolution._manifest.get("frames") or [])
+    if frame_count < 2:
+        return
+    try:
+        evo_mp4 = build_evolution_video(folders.logs)
+        if evo_mp4 is not None:
+            print(f"Saved evolution timelapse ({frame_count} frames): {evo_mp4}", flush=True)
+    except CinemaError as exc:
+        print(f"Skipped evolution timelapse: {exc}", file=sys.stderr, flush=True)
+    try:
+        print("Filming 14s live-traffic 3D city walkthrough...", flush=True)
+        tour_mp4 = record_walkthrough(folders.logs / "walkthrough.mp4")
+        print(f"Saved 3D walkthrough video: {tour_mp4}", flush=True)
+    except CinemaError as exc:
+        print(f"Skipped 3D walkthrough video: {exc}", file=sys.stderr, flush=True)
 
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
@@ -607,6 +640,7 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--resume", metavar="RUN", help="resume an existing run by run id or path, keeping its workspace, notes/ and game state")
     parser.add_argument("--message", help="follow-up prompt when using --resume (default asks the agent to check notes/ and continue)")
     parser.add_argument("--fresh-context", action="store_true", help="with --resume, start a new conversation while keeping the same notes/ folder and run logs")
+    parser.add_argument("--no-cinema", action="store_true", help="disable automatic neutral evolution timelapse and end-of-run 3D walkthrough video")
     parser.add_argument("--dry-run", action="store_true", help="print the command instead of starting the agent")
     args = parser.parse_args()
     if args.duration_minutes is not None and args.duration_minutes <= 0:
@@ -672,10 +706,12 @@ def run_resumed(arguments: argparse.Namespace) -> int:
         print(shlex.join(command))
         return 0
 
+    evolution = None if arguments.no_cinema else EvolutionRecorder(folders.logs)
     mode_note = "fresh context" if use_fresh else f"session {prior_sid}"
     print(f"Resuming {agent.name} ({mode_note}); logs in {folders.logs}", flush=True)
+    exit_code = 1
     try:
-        return run_with_optional_duration(
+        exit_code = run_with_optional_duration(
             agent,
             run,
             folders,
@@ -683,9 +719,13 @@ def run_resumed(arguments: argparse.Namespace) -> int:
             resuming=True,
             existing_details=details,
             fresh_context=use_fresh,
+            evolution=evolution,
         )
+        return exit_code
     finally:
         record_bailout_if_offered(folders)
+        if exit_code == 0:
+            finalize_cinema(folders, evolution)
         folders.keep_workspace()
 
 
@@ -722,16 +762,24 @@ def main() -> int:
         print(shlex.join(command))
         folders.discard()
         return 0
+    evolution = None if arguments.no_cinema else EvolutionRecorder(folders.logs)
+    if evolution is not None:
+        evolution.capture(force=True)
     print(f"Running {agent.name}; logs in {folders.logs}", flush=True)
+    exit_code = 1
     try:
-        return run_with_optional_duration(
+        exit_code = run_with_optional_duration(
             agent,
             run,
             folders,
             duration_minutes=arguments.duration_minutes,
+            evolution=evolution,
         )
+        return exit_code
     finally:
         record_bailout_if_offered(folders)
+        if exit_code == 0:
+            finalize_cinema(folders, evolution)
         folders.keep_workspace()
 
 

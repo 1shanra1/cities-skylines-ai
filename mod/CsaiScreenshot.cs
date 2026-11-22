@@ -156,7 +156,7 @@ namespace CitiesSkylinesAI
             return panel?.Find<UITabstrip>("Tabstrip");
         }
 
-        private static void Hold(Camera camera, CameraView view)
+        internal static void Hold(Camera camera, CameraView view)
         {
             Vector3 target = new Vector3(view.TargetX, 0f, view.TargetZ);
             target.y = Singleton<TerrainManager>.instance.SampleRawHeightSmoothWithWater(target, false, 0f);
@@ -179,15 +179,25 @@ namespace CitiesSkylinesAI
         private readonly Camera _camera;
         private readonly Rect _originalRect;
         private readonly RenderTexture _highRange;
+        private readonly RenderTexture _displayRange;
+        private readonly Texture2D _image;
         private readonly UndergroundView _underground;
-        private readonly int _pixels;
+        private readonly int _width;
+        private readonly int _height;
 
-        public FrameTarget(Camera camera, int pixels)
+        public FrameTarget(Camera camera, int pixels) : this(camera, pixels, pixels)
+        {
+        }
+
+        public FrameTarget(Camera camera, int width, int height)
         {
             _camera = camera;
-            _pixels = pixels;
+            _width = width;
+            _height = height;
             _originalRect = camera.rect;
-            _highRange = new RenderTexture(pixels, pixels, 32, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
+            _highRange = new RenderTexture(width, height, 32, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
+            _displayRange = new RenderTexture(width, height, 0);
+            _image = new Texture2D(width, height, TextureFormat.RGB24, false);
             camera.targetTexture = _highRange;
             camera.rect = new Rect(0f, 0f, 1f, 1f);
             _underground = camera.GetComponentInChildren<UndergroundView>();
@@ -199,32 +209,33 @@ namespace CitiesSkylinesAI
             if (_underground == null || rendering.gameObject != _underground.gameObject || rendering.targetTexture == null)
                 return;
             RenderTexture screenSized = (RenderTexture)UndergroundTexture.GetValue(_underground);
-            if (screenSized != null && screenSized.width == _pixels && screenSized.height == _pixels)
+            if (screenSized != null && screenSized.width == _width && screenSized.height == _height)
                 return;
-            RenderTexture square = RenderTexture.GetTemporary(_pixels, _pixels, 24, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
+            RenderTexture matched = RenderTexture.GetTemporary(_width, _height, 24, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
             if (screenSized != null)
                 RenderTexture.ReleaseTemporary(screenSized);
-            UndergroundTexture.SetValue(_underground, square);
-            rendering.targetTexture = square;
+            UndergroundTexture.SetValue(_underground, matched);
+            rendering.targetTexture = matched;
+        }
+
+        private void ReadIntoImage()
+        {
+            Graphics.Blit(_highRange, _displayRange);
+            RenderTexture.active = _displayRange;
+            _image.ReadPixels(new Rect(0f, 0f, _width, _height), 0, 0);
+            RenderTexture.active = null;
         }
 
         public byte[] ReadPng()
         {
-            RenderTexture displayRange = new RenderTexture(_pixels, _pixels, 0);
-            Texture2D image = new Texture2D(_pixels, _pixels, TextureFormat.RGB24, false);
-            try
-            {
-                Graphics.Blit(_highRange, displayRange);
-                RenderTexture.active = displayRange;
-                image.ReadPixels(new Rect(0f, 0f, _pixels, _pixels), 0, 0);
-                return image.EncodeToPNG();
-            }
-            finally
-            {
-                RenderTexture.active = null;
-                UnityEngine.Object.Destroy(displayRange);
-                UnityEngine.Object.Destroy(image);
-            }
+            ReadIntoImage();
+            return _image.EncodeToPNG();
+        }
+
+        public byte[] ReadJpg(int quality = 88)
+        {
+            ReadIntoImage();
+            return _image.EncodeToJPG(quality);
         }
 
         public void Dispose()
@@ -232,6 +243,8 @@ namespace CitiesSkylinesAI
             Camera.onPreCull -= MatchUndergroundFrame;
             _camera.targetTexture = null;
             _camera.rect = _originalRect;
+            UnityEngine.Object.Destroy(_image);
+            UnityEngine.Object.Destroy(_displayRange);
             UnityEngine.Object.Destroy(_highRange);
         }
     }

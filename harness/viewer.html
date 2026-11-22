@@ -75,8 +75,12 @@ h1 { font-weight: 800; font-size: 28px; line-height: 1.2; margin: 0 0 14px; max-
 .column { position: relative; max-width: 980px; margin: 0 auto; padding: 1px 44px 140px; }
 .column::before { content: ""; position: absolute; top: 0; bottom: 156px; left: 103px; width: 14px; border-radius: 0 0 7px 7px; background: repeating-linear-gradient(var(--lane) 0 9px, transparent 9px 22px) center / 2px 100% no-repeat, var(--road-fill); }
 .prompt { position: relative; margin: 0 0 30px 96px; }
-.prompt[hidden], .notes-drawer[hidden] { display: none; }
-.notes-drawer { position: relative; margin: 0 0 30px 96px; display: grid; gap: 14px; }
+.prompt[hidden], .notes-drawer[hidden], .videos-drawer[hidden] { display: none; }
+.notes-drawer, .videos-drawer { position: relative; margin: 0 0 30px 96px; display: grid; gap: 14px; }
+.video-card { padding: 14px 18px 16px; border-left: 4px solid var(--c-look); }
+.video-card .doc-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 10px; }
+.video-card .doc-path { font: 800 14px var(--font); color: var(--ink); }
+.video-card video { display: block; width: 100%; border-radius: 10px; background: #000; }
 .note-doc { padding: 14px 20px 16px; border-left: 4px solid var(--c-journal); }
 .note-doc .doc-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 8px; }
 .note-doc .doc-path { font: 800 13.5px var(--mono); color: var(--c-journal); }
@@ -672,7 +676,30 @@ function renderNotesDrawer(drawer, notesFiles) {
   return true
 }
 
-function headUpDisplay(prompt, notesDrawer, notesCount) {
+function renderVideosDrawer(drawer, videos) {
+  const entries = [
+    ["walkthrough", "3D City Walkthrough", "Live multi-zoom flythrough of the finished city"],
+    ["evolution", "City Evolution Timelapse", "Neutral 3D isometric growth across the run"],
+  ].filter(([key]) => videos && videos[key])
+  const serialized = JSON.stringify(entries.map(([key]) => [key, videos[key]]))
+  if (drawer.shown === serialized) return entries.length
+  drawer.shown = serialized
+  drawer.replaceChildren()
+  for (const [key, title, subtitle] of entries) {
+    const card = drawer.appendChild(make("div", "video-card panel"))
+    const head = card.appendChild(make("div", "doc-head"))
+    head.append(make("span", "doc-path", title), make("span", "label", subtitle))
+    const video = card.appendChild(make("video"))
+    video.controls = true
+    video.playsInline = true
+    video.loop = true
+    video.preload = "metadata"
+    video.src = videos[key]
+  }
+  return entries.length
+}
+
+function headUpDisplay(prompt, notesDrawer, videosDrawer, notesCount, videosCount) {
   const bar = make("div", "hud panel")
   for (const [name, colour] of GAUGES) {
     const gauge = bar.appendChild(make("div", "gauge"))
@@ -683,19 +710,26 @@ function headUpDisplay(prompt, notesDrawer, notesCount) {
     gauge.appendChild(make("span", "", "–")).dataset.gauge = name
   }
   const actions = bar.appendChild(make("div", "hud-actions"))
+  const videosBtn = actions.appendChild(make("button", "", `Videos (${videosCount})`))
+  videosBtn.id = "videos-toggle"
+  videosBtn.hidden = videosCount === 0
   const notesBtn = actions.appendChild(make("button", "", `Notes (${notesCount})`))
   notesBtn.id = "notes-toggle"
-  notesBtn.onclick = () => {
-    notesDrawer.hidden = !notesDrawer.hidden
-    notesBtn.classList.toggle("active", !notesDrawer.hidden)
-    if (!notesDrawer.hidden) { prompt.hidden = true; promptBtn.classList.remove("active") }
-  }
   const promptBtn = actions.appendChild(make("button", "", "Prompt"))
-  promptBtn.onclick = () => {
-    prompt.hidden = !prompt.hidden
-    promptBtn.classList.toggle("active", !prompt.hidden)
-    if (!prompt.hidden) { notesDrawer.hidden = true; notesBtn.classList.remove("active") }
+  const toggleDrawer = (target, btn) => {
+    const opening = target.hidden
+    for (const [el, b] of [[videosDrawer, videosBtn], [notesDrawer, notesBtn], [prompt, promptBtn]]) {
+      el.hidden = true
+      b.classList.remove("active")
+    }
+    if (opening) {
+      target.hidden = false
+      btn.classList.add("active")
+    }
   }
+  videosBtn.onclick = () => toggleDrawer(videosDrawer, videosBtn)
+  notesBtn.onclick = () => toggleDrawer(notesDrawer, notesBtn)
+  promptBtn.onclick = () => toggleDrawer(prompt, promptBtn)
   const mode = bar.appendChild(make("div", "switch"))
   for (const [name, label] of [["story", "Story"], ["everything", "Everything"]]) {
     const choice = mode.appendChild(make("button", "", label))
@@ -781,7 +815,7 @@ function stayAtEnd(timeline) {
   for (const picture of timeline.querySelectorAll("img")) if (!picture.complete) picture.addEventListener("load", toEnd, { once: true })
 }
 
-function follow(shown, timeline, notesDrawer) {
+function follow(shown, timeline, notesDrawer, videosDrawer) {
   setTimeout(async () => {
     if (!timeline.isConnected) return
     const run = await (await fetch(`/api/runs/${shown.id}`)).json()
@@ -792,11 +826,17 @@ function follow(shown, timeline, notesDrawer) {
     renderNotesDrawer(notesDrawer, files)
     const notesBtn = document.getElementById("notes-toggle")
     if (notesBtn) notesBtn.textContent = `Notes (${files.length})`
+    const vCount = renderVideosDrawer(videosDrawer, run.videos || {})
+    const videosBtn = document.getElementById("videos-toggle")
+    if (videosBtn) {
+      videosBtn.textContent = `Videos (${vCount})`
+      videosBtn.hidden = vCount === 0
+    }
     const tookEl = document.getElementById("took")
     if (tookEl) tookEl.textContent = took(run)
     if (landmarkCount(run) !== landmarkCount(shown)) showCity(run)
     if (atEnd && stepsChanged) stayAtEnd(timeline)
-    if (run.live) follow(run, timeline, notesDrawer)
+    if (run.live) follow(run, timeline, notesDrawer, videosDrawer)
   }, FOLLOW_MS)
 }
 
@@ -813,13 +853,16 @@ async function showRun(id) {
   const notesDrawer = make("div", "notes-drawer")
   notesDrawer.hidden = true
   renderNotesDrawer(notesDrawer, notesFiles)
-  column.append(headUpDisplay(prompt, notesDrawer, notesFiles.length), notesDrawer, prompt)
+  const videosDrawer = make("div", "videos-drawer")
+  videosDrawer.hidden = true
+  const videosCount = renderVideosDrawer(videosDrawer, run.videos || {})
+  column.append(headUpDisplay(prompt, notesDrawer, videosDrawer, notesFiles.length, videosCount), videosDrawer, notesDrawer, prompt)
   const timeline = column.appendChild(make("div", "timeline"))
   timeline.appendChild(make("div", "car")).append(drawing('<svg viewBox="0 0 12 24"><rect class="shell" width="12" height="24" rx="4"/><rect class="glass" x="2" y="5" width="8" height="4.5" rx="1.5"/><rect class="glass" x="2.5" y="16.5" width="7" height="3" rx="1.2"/></svg>'))
   for (const link of document.querySelectorAll("nav a")) link.classList.toggle("open", link.hash === "#" + id)
   window.scrollTo(0, 0)
   showSteps(timeline, run.steps)
-  if (run.live) follow(run, timeline, notesDrawer)
+  if (run.live) follow(run, timeline, notesDrawer, videosDrawer)
 }
 
 async function start() {

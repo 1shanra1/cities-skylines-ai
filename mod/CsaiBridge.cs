@@ -274,6 +274,28 @@ namespace CitiesSkylinesAI
             { "history", arguments => CsaiCommands.History(
                 metricsCsv: arguments.OptionalText(0),
                 points: string.IsNullOrEmpty(arguments.OptionalText(1)) ? 16 : arguments.Integer(1)) },
+            { "city_bounds", arguments => CsaiCinema.CityBounds() },
+            { "cinema_shot", arguments => CsaiCinema.CinemaShot(
+                new CameraView
+                {
+                    TargetX = arguments.Number(0),
+                    TargetZ = arguments.Number(1),
+                    Width = arguments.Number(2),
+                    Rotation = arguments.Number(3),
+                    Tilt = arguments.Number(4),
+                },
+                widthPx: arguments.Integer(5),
+                heightPx: arguments.Integer(6),
+                path: arguments.Text(7),
+                jpgQuality: string.IsNullOrEmpty(arguments.OptionalText(8)) ? 90 : arguments.Integer(8)) },
+            { "cinema_tour", arguments => CsaiCinema.CinemaTour(
+                framesDir: arguments.Text(0),
+                widthPx: arguments.Integer(1),
+                heightPx: arguments.Integer(2),
+                fps: arguments.Integer(3),
+                durationSeconds: arguments.Number(4),
+                liveTraffic: arguments.Flag(5, "live", "paused"),
+                waypointsSpec: arguments.Text(6)) },
         };
 
         private const int PortAttempts = 25;

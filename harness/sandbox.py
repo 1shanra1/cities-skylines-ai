@@ -6,6 +6,7 @@ import socket
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,7 +18,7 @@ IMAGE_NAME = "csai-agent"
 CONTAINER_CSAI_DIR = Path("/opt/csai")
 CONTAINER_HOME = Path("/home/agent")
 CONTAINER_MEMORY = "2G"
-HOST_ONLY_MODULES = {"agents.py", "run_agent.py", "sandbox.py", "view_runs.py"}
+HOST_ONLY_MODULES = {"agents.py", "cinema.py", "run_agent.py", "sandbox.py", "view_runs.py"}
 
 
 @dataclass(frozen=True)
@@ -30,8 +31,14 @@ class Mount:
 class GameBridge:
     """Forwards container traffic on the private vmnet gateway to the game's loopback port."""
 
-    def __init__(self, target_host: str = DEFAULT_MOD_HOST, target_port: int = DEFAULT_MOD_PORT) -> None:
+    def __init__(
+        self,
+        target_host: str = DEFAULT_MOD_HOST,
+        target_port: int = DEFAULT_MOD_PORT,
+        on_advance_time: Callable[[dict], None] | None = None,
+    ) -> None:
         self._target = (target_host, target_port)
+        self._on_advance_time = on_advance_time
         self._server: socket.socket | None = None
         self.host = ""
         self.port = 0
@@ -67,8 +74,53 @@ class GameBridge:
         except OSError:
             client.close()
             return
-        threading.Thread(target=_relay, args=(client, upstream), daemon=True).start()
-        threading.Thread(target=_relay, args=(upstream, client), daemon=True).start()
+        if self._on_advance_time is None:
+            threading.Thread(target=_relay, args=(client, upstream), daemon=True).start()
+            threading.Thread(target=_relay, args=(upstream, client), daemon=True).start()
+            return
+        self._forward_with_hook(client, upstream)
+
+    def _forward_with_hook(self, client: socket.socket, upstream: socket.socket) -> None:
+        try:
+            request = _read_line_bytes(client)
+            if not request:
+                return
+            upstream.sendall(request)
+            reply = _read_line_bytes(upstream)
+            if request.startswith(b"advance_time\t") and reply.strip():
+                try:
+                    answer = json.loads(reply)
+                except json.JSONDecodeError:
+                    answer = None
+                if isinstance(answer, dict) and answer.get("ok") and not answer.get("bailout"):
+                    try:
+                        assert self._on_advance_time is not None
+                        self._on_advance_time(answer)
+                    except Exception:
+                        pass
+            if reply:
+                client.sendall(reply)
+        except OSError:
+            pass
+        finally:
+            try:
+                upstream.close()
+            except OSError:
+                pass
+            try:
+                client.close()
+            except OSError:
+                pass
+
+
+def _read_line_bytes(sock: socket.socket) -> bytes:
+    received = b""
+    while not received.endswith(b"\n"):
+        chunk = sock.recv(65536)
+        if not chunk:
+            break
+        received += chunk
+    return received
 
 
 def _relay(source: socket.socket, destination: socket.socket) -> None:
