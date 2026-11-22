@@ -68,7 +68,12 @@ namespace CitiesSkylinesAI
                     Building b = buildings[i];
                     if ((b.m_flags & Building.Flags.Created) == 0 || (b.m_flags & Building.Flags.Deleted) != 0)
                         continue;
-                    if (b.Info == null)
+                    if ((b.m_flags & Building.Flags.Untouchable) != 0)
+                        continue;
+                    if (b.Info == null || b.Info.m_buildingAI == null)
+                        continue;
+                    // Skip map-authored road/bridge pillars and dummy props (base BuildingAI or DummyBuildingAI)
+                    if (b.Info.m_buildingAI is DummyBuildingAI || b.Info.m_buildingAI.GetType() == typeof(BuildingAI))
                         continue;
                     Vector3 pos = b.m_position;
                     if (areas.PointOutOfArea(pos))
