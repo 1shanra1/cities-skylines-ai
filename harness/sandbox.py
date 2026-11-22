@@ -63,6 +63,7 @@ class GameBridge:
     def _forward(self, client: socket.socket) -> None:
         try:
             upstream = socket.create_connection(self._target, timeout=10)
+            upstream.settimeout(None)
         except OSError:
             client.close()
             return
@@ -135,6 +136,10 @@ def container_command(
     args.append(IMAGE_NAME)
     args.extend(command)
     return args
+
+
+def stop_container(name: str, timeout: int = 5) -> None:
+    subprocess.run(["container", "stop", "--time", str(timeout), name], capture_output=True, text=True)
 
 
 def kill_container(name: str) -> None:

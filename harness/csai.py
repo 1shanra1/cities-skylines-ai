@@ -92,6 +92,8 @@ def send(*fields, reply_timeout: float | None = QUICK_REPLY_TIMEOUT_SECONDS) -> 
     except socket.timeout:
         raise GameError("the game didn't answer in time")
 
+    if not reply.strip():
+        raise GameError("the game closed the connection without answering")
     answer = json.loads(reply)
     if not answer["ok"]:
         raise GameError(answer["error"], answer)

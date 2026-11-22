@@ -5,6 +5,8 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -20,6 +22,7 @@ from sandbox import (
     kill_container,
     missing_sandbox,
     stage_csai_client,
+    stop_container,
 )
 
 REPOSITORY = Path(__file__).resolve().parent.parent
@@ -33,6 +36,12 @@ BRIEFING_AT_DRY_RUN = "(the start-of-run briefing is read from the game when the
 DEFAULT_RESUME_MESSAGE = (
     "Session resumed after a pause. Check your notes/ folder and current city state, "
     "then continue working toward your goal."
+)
+WRAP_UP_GRACE_SECONDS = 300
+WRAP_UP_MESSAGE = (
+    "The run is now wrapping up (time limit reached). Please finish any small remaining work, "
+    "update your notes/ with a final status summary and reflection (including anything about the tools "
+    "that was confusing or got in your way), then write a concise final report and end your turn."
 )
 
 
@@ -147,8 +156,22 @@ def briefing(folders: RunFolders) -> str:
     ])
 
 
+def wait_for_game_stats(folders: RunFolders, wait_seconds: float = 90.0) -> str:
+    deadline = time.monotonic() + wait_seconds
+    last_error: GameNotReady | None = None
+    while True:
+        try:
+            return run_game_cli(folders, "stats")
+        except GameNotReady as problem:
+            last_error = problem
+            if time.monotonic() >= deadline or "didn't answer in time" not in str(problem):
+                raise last_error
+            print("Waiting for an in-flight game command to finish before resuming...", flush=True)
+            time.sleep(2.0)
+
+
 def resume_briefing(folders: RunFolders, details: dict, message: str, *, fresh_context: bool) -> str:
-    stats = run_game_cli(folders, "stats")
+    stats = wait_for_game_stats(folders)
     note_files = list_notes_files(folders.notes)
     if note_files:
         notes_summary = "Files currently in `notes/`: " + ", ".join(note_files)
@@ -303,7 +326,8 @@ def run_agent(
     resuming: bool = False,
     existing_details: dict | None = None,
     fresh_context: bool = False,
-) -> int:
+    timeout_seconds: float | None = None,
+) -> tuple[int, bool]:
     session_num = len((existing_details or {}).get("sessions") or [1]) + 1 if resuming else 1
     container_name = f"csai-{folders.run_id}-s{session_num}" if resuming else f"csai-{folders.run_id}"
     with GameBridge() as bridge:
@@ -341,6 +365,17 @@ def run_agent(
                 transcript.flush()
             process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors, text=True)
             exit_code = 1
+            timed_out = threading.Event()
+            timer: threading.Timer | None = None
+            if timeout_seconds is not None:
+                def on_timeout() -> None:
+                    timed_out.set()
+                    print(f"Time limit reached; stopping {container_name} gracefully...", flush=True)
+                    stop_container(container_name)
+
+                timer = threading.Timer(max(1.0, timeout_seconds), on_timeout)
+                timer.daemon = True
+                timer.start()
             try:
                 assert process.stdout is not None
                 for number, line in enumerate(process.stdout):
@@ -348,17 +383,133 @@ def run_agent(
                     transcript.flush()
                     if number == 0 and stop_if_exposed(agent, line, process, container_name):
                         exit_code = 1
-                        return exit_code
+                        return exit_code, False
                     handle_stream_event(agent, line, folders, details, session_index)
                 exit_code = process.wait()
-                return exit_code
+                return exit_code, timed_out.is_set()
             except KeyboardInterrupt:
                 kill_container(container_name)
                 process.kill()
                 exit_code = 130
                 raise
             finally:
+                if timer is not None:
+                    timer.cancel()
                 record_session_end(folders.logs, details, exit_code)
+
+
+def format_minutes(minutes: float) -> str:
+    return f"{int(minutes)}" if minutes == int(minutes) else f"{minutes:g}"
+
+
+def run_with_optional_duration(
+    agent: AgentCli,
+    initial_run: AgentRun,
+    folders: RunFolders,
+    *,
+    duration_minutes: float | None,
+    resuming: bool = False,
+    existing_details: dict | None = None,
+    fresh_context: bool = False,
+) -> int:
+    if duration_minutes is None:
+        exit_code, _ = run_agent(
+            agent,
+            initial_run,
+            folders,
+            resuming=resuming,
+            existing_details=existing_details,
+            fresh_context=fresh_context,
+        )
+        return exit_code
+
+    deadline = time.monotonic() + duration_minutes * 60.0
+    dur_label = format_minutes(duration_minutes)
+    current_run = initial_run
+    is_resume = resuming
+    details = existing_details
+    use_fresh = fresh_context
+    quick_exits = 0
+
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        t0 = time.monotonic()
+        exit_code, timed_out = run_agent(
+            agent,
+            current_run,
+            folders,
+            resuming=is_resume,
+            existing_details=details,
+            fresh_context=use_fresh,
+            timeout_seconds=remaining,
+        )
+        elapsed_turn = time.monotonic() - t0
+        details = load_run_details(folders.logs)
+        if (folders.game_state / BAILOUT_FILE).exists():
+            return exit_code
+        remaining_after = deadline - time.monotonic()
+        if timed_out or remaining_after <= 30.0:
+            break
+        if exit_code != 0:
+            print(
+                f"Session exited with code {exit_code} before the {dur_label}-minute timer finished; "
+                f"stopping cleanly (you can resume with --resume {folders.run_id}).",
+                file=sys.stderr,
+                flush=True,
+            )
+            return exit_code
+
+        quick_exits = quick_exits + 1 if elapsed_turn < 5.0 else 0
+        if quick_exits >= 3:
+            print("Agent exited immediately 3 times in a row; stopping timed loop.", file=sys.stderr, flush=True)
+            return exit_code
+
+        mins_left = max(1, round(remaining_after / 60.0))
+        sid = details.get("session_id")
+        use_fresh = not sid
+        nudge = (
+            f"You have about {mins_left} minutes remaining in this {dur_label}-minute run. "
+            "Keep playing, building, and growing your city — do not stop early; "
+            "you will be told when the run is wrapping up."
+        )
+        prompt = resume_briefing(folders, details, nudge, fresh_context=use_fresh)
+        current_run = AgentRun(
+            task=prompt,
+            system_prompt=current_run.system_prompt,
+            workspace=folders.workspace,
+            max_turns=current_run.max_turns,
+            model=current_run.model,
+            resume_session_id=sid,
+        )
+        is_resume = True
+        print(f"Continuing {agent.name} ({mins_left} min remaining)...", flush=True)
+
+    details = load_run_details(folders.logs)
+    sid = details.get("session_id")
+    use_fresh = not sid
+    mode_note = "fresh context" if use_fresh else f"session {sid}"
+    print(f"Time's up ({dur_label} min elapsed) — sending wrap-up message to {agent.name} ({mode_note})...", flush=True)
+    prompt = resume_briefing(folders, details, WRAP_UP_MESSAGE, fresh_context=use_fresh)
+    wrap_run = AgentRun(
+        task=prompt,
+        system_prompt=current_run.system_prompt,
+        workspace=folders.workspace,
+        max_turns=current_run.max_turns,
+        model=current_run.model,
+        resume_session_id=sid,
+    )
+    wrap_code, _ = run_agent(
+        agent,
+        wrap_run,
+        folders,
+        resuming=True,
+        existing_details=details,
+        fresh_context=use_fresh,
+        timeout_seconds=WRAP_UP_GRACE_SECONDS,
+    )
+    return wrap_code
 
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
@@ -448,11 +599,18 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--system-prompt", type=Path, default=PROMPTS / "system.md", help="file added to the agent's own system prompt")
     parser.add_argument("--model", help="model for the agent CLI to use; its own default if left out")
     parser.add_argument("--max-turns", type=int, help="stop after this many turns; no limit if left out")
+    parser.add_argument(
+        "--duration-minutes",
+        type=float,
+        help="keep running for this many minutes (auto-continuing if the model stops early), then send a final wrap-up message",
+    )
     parser.add_argument("--resume", metavar="RUN", help="resume an existing run by run id or path, keeping its workspace, notes/ and game state")
     parser.add_argument("--message", help="follow-up prompt when using --resume (default asks the agent to check notes/ and continue)")
     parser.add_argument("--fresh-context", action="store_true", help="with --resume, start a new conversation while keeping the same notes/ folder and run logs")
     parser.add_argument("--dry-run", action="store_true", help="print the command instead of starting the agent")
     args = parser.parse_args()
+    if args.duration_minutes is not None and args.duration_minutes <= 0:
+        parser.error("--duration-minutes must be positive")
     if args.fresh_context and not args.resume:
         parser.error("--fresh-context can only be used with --resume")
     if args.message and not args.resume:
@@ -517,7 +675,15 @@ def run_resumed(arguments: argparse.Namespace) -> int:
     mode_note = "fresh context" if use_fresh else f"session {prior_sid}"
     print(f"Resuming {agent.name} ({mode_note}); logs in {folders.logs}", flush=True)
     try:
-        return run_agent(agent, run, folders, resuming=True, existing_details=details, fresh_context=use_fresh)
+        return run_with_optional_duration(
+            agent,
+            run,
+            folders,
+            duration_minutes=arguments.duration_minutes,
+            resuming=True,
+            existing_details=details,
+            fresh_context=use_fresh,
+        )
     finally:
         record_bailout_if_offered(folders)
         folders.keep_workspace()
@@ -558,7 +724,12 @@ def main() -> int:
         return 0
     print(f"Running {agent.name}; logs in {folders.logs}", flush=True)
     try:
-        return run_agent(agent, run, folders)
+        return run_with_optional_duration(
+            agent,
+            run,
+            folders,
+            duration_minutes=arguments.duration_minutes,
+        )
     finally:
         record_bailout_if_offered(folders)
         folders.keep_workspace()

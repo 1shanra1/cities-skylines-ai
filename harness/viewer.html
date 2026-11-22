@@ -459,7 +459,7 @@ function liveCity(canvas, seedText, landmarkTotal, lead) {
 
   window.addEventListener("resize", plan)
   plan()
-  requestAnimationFrame(frame)
+  frame(performance.now())
 }
 
 function clock(seconds) {
@@ -621,7 +621,7 @@ function took(run) {
 
 function landmarkCount(run) {
   const people = Number(String(run.city.population || "0").replace(/,/g, ""))
-  return people > 0 ? 1 + Math.floor(people / PEOPLE_PER_LANDMARK) : 0
+  return people > 0 ? Math.min(Object.keys(PLANNERS).length, 1 + Math.floor(people / PEOPLE_PER_LANDMARK)) : 0
 }
 
 function showCity(run) {
@@ -655,10 +655,13 @@ function hero(run) {
 }
 
 function renderNotesDrawer(drawer, notesFiles) {
+  const serialized = JSON.stringify(notesFiles || [])
+  if (drawer.shown === serialized) return false
+  drawer.shown = serialized
   drawer.replaceChildren()
   if (!notesFiles || !notesFiles.length) {
     drawer.append(make("div", "note-doc panel", "No files in notes/ for this run."))
-    return
+    return true
   }
   for (const file of notesFiles) {
     const card = drawer.appendChild(make("div", "note-doc panel"))
@@ -666,6 +669,7 @@ function renderNotesDrawer(drawer, notesFiles) {
     head.append(make("span", "doc-path", `notes/${file.path}`), make("span", "label", file.updated ? day(file.updated, false) : ""))
     card.append(prose(file.content))
   }
+  return true
 }
 
 function headUpDisplay(prompt, notesDrawer, notesCount) {
@@ -749,13 +753,26 @@ function stepRow(step) {
 
 function showSteps(timeline, steps) {
   const rows = [...timeline.querySelectorAll(".step")]
-  const kept = steps.findIndex((step, index) => rows[index]?.shown !== JSON.stringify(step))
-  if (kept < 0 && rows.length === steps.length) return
-  const from = kept < 0 ? steps.length : kept
-  for (const row of rows.slice(from)) row.remove()
-  timeline.append(...steps.slice(from).map(stepRow))
+  let changed = false
+  const shared = Math.min(rows.length, steps.length)
+  for (let i = 0; i < shared; i++) {
+    const serialized = JSON.stringify(steps[i])
+    if (rows[i].shown !== serialized) {
+      rows[i].replaceWith(stepRow(steps[i]))
+      changed = true
+    }
+  }
+  if (rows.length > steps.length) {
+    for (const row of rows.slice(steps.length)) row.remove()
+    changed = true
+  } else if (steps.length > rows.length) {
+    timeline.append(...steps.slice(rows.length).map(stepRow))
+    changed = true
+  }
+  if (!changed) return false
   unclipShortBlocks()
   showCityAtScroll()
+  return true
 }
 
 function stayAtEnd(timeline) {
@@ -770,14 +787,15 @@ function follow(shown, timeline, notesDrawer) {
     const run = await (await fetch(`/api/runs/${shown.id}`)).json()
     if (!timeline.isConnected) return
     const atEnd = innerHeight + scrollY >= document.documentElement.scrollHeight - NEAR_END
-    showSteps(timeline, run.steps)
+    const stepsChanged = showSteps(timeline, run.steps)
     const files = run.notes_files || []
     renderNotesDrawer(notesDrawer, files)
     const notesBtn = document.getElementById("notes-toggle")
     if (notesBtn) notesBtn.textContent = `Notes (${files.length})`
-    document.getElementById("took").textContent = took(run)
+    const tookEl = document.getElementById("took")
+    if (tookEl) tookEl.textContent = took(run)
     if (landmarkCount(run) !== landmarkCount(shown)) showCity(run)
-    if (atEnd) stayAtEnd(timeline)
+    if (atEnd && stepsChanged) stayAtEnd(timeline)
     if (run.live) follow(run, timeline, notesDrawer)
   }, FOLLOW_MS)
 }

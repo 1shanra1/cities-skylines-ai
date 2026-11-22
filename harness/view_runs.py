@@ -201,13 +201,10 @@ def read_agy_transcript(events: list[dict], run: dict, folder: Path) -> None:
     session_num = 1
     seen_convs: set[str] = set()
     report = None
-    counted_steps, text_buffers, tool_steps = set(), {}, {}
+    counted_steps, note_steps, tool_steps = set(), {}, {}
 
     def flush_agy_session(final_report: str | None) -> None:
-        for text in text_buffers.values():
-            if text.strip():
-                run["steps"].append({"kind": "note", "at": last_at, "text": text})
-        text_buffers.clear()
+        note_steps.clear()
         if final_report and final_report.strip():
             notes = [step for step in run["steps"] if step["kind"] == "note"]
             if notes and final_report.strip().endswith(notes[-1]["text"].strip()):
@@ -254,7 +251,9 @@ def read_agy_transcript(events: list[dict], run: dict, folder: Path) -> None:
         elif kind == "step_update":
             update = event["step_update"]
             step_index = update["step_index"]
-            done = update.get("state") == "DONE"
+            state = update.get("state")
+            done = state == "DONE"
+            aborted = state in ("ERROR", "CANCELED", "FAILED")
             if done and step_index not in counted_steps:
                 counted_steps.add(step_index)
                 step_dur = float(update.get("duration_seconds") or 0)
@@ -265,12 +264,26 @@ def read_agy_transcript(events: list[dict], run: dict, folder: Path) -> None:
 
             step_type = update.get("step_type")
             if step_type == "agent_response":
+                if aborted:
+                    dropped = note_steps.pop(step_index, None)
+                    if dropped is not None and dropped in run["steps"]:
+                        run["steps"].remove(dropped)
+                    continue
                 if delta := update.get("text_delta"):
-                    text_buffers[step_index] = text_buffers.get(step_index, "") + delta
+                    existing = note_steps.get(step_index)
+                    if existing is None:
+                        existing = {"kind": "note", "at": at, "text": delta}
+                        note_steps[step_index] = existing
+                        run["steps"].append(existing)
+                    else:
+                        existing["text"] += delta
                 if done:
-                    text = text_buffers.pop(step_index, "")
-                    if text.strip():
-                        run["steps"].append({"kind": "note", "at": at, "text": text})
+                    existing = note_steps.pop(step_index, None)
+                    if existing is not None:
+                        if not existing["text"].strip():
+                            run["steps"].remove(existing)
+                        else:
+                            existing["at"] = at
             elif step_type == "tool":
                 existing = tool_steps.get(step_index)
                 if existing is None:

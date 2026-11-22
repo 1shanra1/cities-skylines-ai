@@ -240,8 +240,12 @@ class Antigravity:
     def _step_lines(self, update: dict) -> list[str]:
         step_type = update.get("step_type")
         index = update.get("step_index", 0)
-        done = update.get("state") == "DONE"
+        state = update.get("state")
+        done = state == "DONE"
         if step_type == "agent_response":
+            if state in ("ERROR", "CANCELED", "FAILED"):
+                self._notes.pop(index, None)
+                return []
             if delta := update.get("text_delta"):
                 self._notes[index] = self._notes.get(index, "") + delta
             if done:
