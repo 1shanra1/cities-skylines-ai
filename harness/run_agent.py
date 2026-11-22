@@ -242,6 +242,7 @@ def record_initial(run_folder: Path, agent: AgentCli, run: AgentRun, command: li
         "started": now,
         "max_turns": run.max_turns,
         "model": run.model or agent.model,
+        "effort": run.effort,
         "container": container_name,
         "task": run.task,
         "system_prompt": run.system_prompt,
@@ -487,6 +488,7 @@ def run_with_optional_duration(
             workspace=folders.workspace,
             max_turns=current_run.max_turns,
             model=current_run.model,
+            effort=current_run.effort,
             resume_session_id=sid,
         )
         is_resume = True
@@ -504,6 +506,7 @@ def run_with_optional_duration(
         workspace=folders.workspace,
         max_turns=current_run.max_turns,
         model=current_run.model,
+        effort=current_run.effort,
         resume_session_id=sid,
     )
     wrap_code, _ = run_agent(
@@ -631,6 +634,11 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--task", type=Path, default=PROMPTS / "smoke-test.md", help="file with the first message to the agent")
     parser.add_argument("--system-prompt", type=Path, default=PROMPTS / "system.md", help="file added to the agent's own system prompt")
     parser.add_argument("--model", help="model for the agent CLI to use; its own default if left out")
+    parser.add_argument(
+        "--effort",
+        choices=("low", "medium", "high", "xhigh", "max"),
+        help="reasoning effort level for the agent CLI (low, medium, high, xhigh, max)",
+    )
     parser.add_argument("--max-turns", type=int, help="stop after this many turns; no limit if left out")
     parser.add_argument(
         "--duration-minutes",
@@ -699,6 +707,7 @@ def run_resumed(arguments: argparse.Namespace) -> int:
         workspace=folders.workspace,
         max_turns=arguments.max_turns,
         model=arguments.model or details.get("model"),
+        effort=arguments.effort or details.get("effort"),
         resume_session_id=None if use_fresh else prior_sid,
     )
     if arguments.dry_run:
@@ -756,6 +765,7 @@ def main() -> int:
         workspace=folders.workspace,
         max_turns=arguments.max_turns,
         model=arguments.model,
+        effort=arguments.effort,
     )
     if arguments.dry_run:
         command = sandbox_command(agent, run, folders, "<gateway>", 47800, f"csai-{folders.run_id}")

@@ -22,6 +22,7 @@ class AgentRun:
     workspace: Path
     max_turns: int | None
     model: str | None = None
+    effort: str | None = None
     resume_session_id: str | None = None
 
 
@@ -66,9 +67,11 @@ class ClaudeCode:
 
     def command(self, run: AgentRun) -> list[str]:
         resume = ["--resume", run.resume_session_id] if run.resume_session_id else []
+        effort = ["--effort", run.effort] if run.effort else []
         return [
             "claude", *resume, "--print", run.task,
             "--model", run.model or self.model,
+            *effort,
             "--append-system-prompt", run.system_prompt,
             "--output-format", "stream-json", "--verbose",
             *self.turn_limit(run),
@@ -156,11 +159,13 @@ class Antigravity:
         self._notes: dict[int, str] = {}
 
     def command(self, run: AgentRun) -> list[str]:
+        effort = ["--effort", run.effort] if run.effort else []
         if run.resume_session_id:
             return [
                 "agy", "--conversation", run.resume_session_id,
                 "--print", run.task,
                 "--model", run.model or self.model,
+                *effort,
                 "--output-format", "stream-json",
                 "--dangerously-skip-permissions",
                 "--disable-slash-commands",
@@ -169,6 +174,7 @@ class Antigravity:
         return [
             "agy", "--print", prompt,
             "--model", run.model or self.model,
+            *effort,
             "--output-format", "stream-json",
             "--dangerously-skip-permissions",
             "--disable-slash-commands",
