@@ -36,6 +36,10 @@ namespace CitiesSkylinesAI
         private const float ElevationStepUnitMetres = 12f;
         private const float ElevationIncrementMetres = 3f;
         private const float TunnelMinDepthMetres = -12f;
+        private const float MaxSnapElevationDiffMetres = 4.5f;
+        private const float MinElevationSnapRadiusMetres = 12f;
+        private const float MaxElevationSnapRadiusMetres = 20f;
+        private const float SegmentEndNodeSnapRadiusSqr = 64f;
         private const int MaxSegmentsPerBuild = 1000;
         private const NetNode.Flags JunctionsThatCannotBeJoined = NetNode.Flags.ForbidLaneConnection;
         private const NetSegment.Flags RoadsThatCannotBeJoined = NetSegment.Flags.Untouchable;
@@ -211,7 +215,240 @@ namespace CitiesSkylinesAI
             bool hit = NetTool.MakeControlPoint(straightDown, RayLength, info, false, ignoreNodes, ignoreSegments, ignoreBuildings, elevation, tunnels, out NetTool.ControlPoint point);
             if (!hit)
                 throw new ArgumentException($"({spot.x}, {spot.y}) is outside the map");
+
+            if (!ignoreAll && IsMismatchedSnap(info, elevation, point))
+            {
+                if (TrySnapNodeAtElevation(info, spot, elevation, out NetTool.ControlPoint matchedNode))
+                    return matchedNode;
+                if (TrySnapSegmentAtElevation(info, spot, elevation, out NetTool.ControlPoint matchedSegment))
+                    return matchedSegment;
+                bool fallbackHit = NetTool.MakeControlPoint(straightDown, RayLength, info, false, NetNode.Flags.All, NetSegment.Flags.All, Building.Flags.All, elevation, tunnels, out NetTool.ControlPoint unsnapped);
+                if (!fallbackHit)
+                    throw new ArgumentException($"({spot.x}, {spot.y}) is outside the map");
+                return unsnapped;
+            }
             return point;
+        }
+
+        private static bool IsMismatchedSnap(NetInfo requestedInfo, float requestedElevation, NetTool.ControlPoint point)
+        {
+            if (point.m_node == 0 && point.m_segment == 0)
+                return false;
+            if (requestedInfo.m_class.m_layer == ItemClass.Layer.WaterPipes)
+                return false;
+
+            NetManager networks = Singleton<NetManager>.instance;
+            NetInfo snappedInfo = point.m_node != 0
+                ? networks.m_nodes.m_buffer[point.m_node].Info
+                : networks.m_segments.m_buffer[point.m_segment].Info;
+
+            ItemClass requestedClass = requestedInfo.GetConnectionClass();
+            ItemClass snappedClass = snappedInfo != null ? snappedInfo.GetConnectionClass() : null;
+            if (requestedClass.m_subService == ItemClass.SubService.PublicTransportMetro
+                && snappedClass != null
+                && snappedClass.m_subService != ItemClass.SubService.PublicTransportMetro)
+                return true;
+
+            float snappedElev = point.m_elevation;
+            return !ElevationMatches(requestedInfo, requestedElevation, snappedElev);
+        }
+
+        private static bool ElevationMatches(NetInfo requestedInfo, float requestedElevation, float candidateElevation)
+        {
+            bool defaultUnderground = requestedInfo.m_netAI.BuildUnderground() && Mathf.Abs(requestedElevation) <= 0.5f;
+            if (defaultUnderground)
+                return candidateElevation < -0.5f;
+
+            bool wantUnderground = requestedElevation < -0.5f;
+            bool wantElevated = requestedElevation > 0.5f;
+            bool wantGround = !wantUnderground && !wantElevated;
+
+            if (wantUnderground && candidateElevation > -0.5f)
+                return false;
+            if (wantElevated && candidateElevation < 0.5f)
+                return false;
+            if (wantGround && (candidateElevation < -0.5f || candidateElevation > MaxSnapElevationDiffMetres))
+                return false;
+            return Mathf.Abs(candidateElevation - requestedElevation) <= MaxSnapElevationDiffMetres;
+        }
+
+        private static bool AreCompatibleForSnap(NetInfo requestedInfo, NetInfo candidateInfo)
+        {
+            if (requestedInfo == null || candidateInfo == null)
+                return false;
+            ItemClass requestedClass = requestedInfo.GetConnectionClass();
+            ItemClass candidateClass = candidateInfo.GetConnectionClass();
+            if (requestedClass == null || candidateClass == null)
+                return false;
+            if (requestedClass.m_service != candidateClass.m_service)
+                return false;
+            if (requestedClass.m_service == ItemClass.Service.PublicTransport
+                && requestedClass.m_subService != candidateClass.m_subService)
+                return false;
+            return true;
+        }
+
+        private static bool TrySnapNodeAtElevation(NetInfo info, Vector2 spot, float elevation, out NetTool.ControlPoint point)
+        {
+            point = default;
+            NetManager networks = Singleton<NetManager>.instance;
+            float snapRadius = Mathf.Clamp(info.m_halfWidth * 1.5f, MinElevationSnapRadiusMetres, MaxElevationSnapRadiusMetres);
+            float bestDistSqr = snapRadius * snapRadius;
+            ushort bestNodeId = 0;
+            float bestElev = 0f;
+
+            for (int id = 1; id < networks.m_nodes.m_size; id++)
+            {
+                NetNode node = networks.m_nodes.m_buffer[id];
+                if ((node.m_flags & (NetNode.Flags.Created | NetNode.Flags.Deleted)) != NetNode.Flags.Created)
+                    continue;
+                if ((node.m_flags & JunctionsThatCannotBeJoined) != 0)
+                    continue;
+                if (!AreCompatibleForSnap(info, node.Info))
+                    continue;
+
+                float dx = node.m_position.x - spot.x;
+                float dz = node.m_position.z - spot.y;
+                float distSqr = dx * dx + dz * dz;
+                if (distSqr > bestDistSqr)
+                    continue;
+
+                float nodeElev = CsaiNetworkLookup.ElevationOf(node);
+                if (!ElevationMatches(info, elevation, nodeElev))
+                    continue;
+
+                bestDistSqr = distSqr;
+                bestNodeId = (ushort)id;
+                bestElev = nodeElev;
+            }
+
+            if (bestNodeId == 0)
+                return false;
+
+            NetNode chosen = networks.m_nodes.m_buffer[bestNodeId];
+            point.m_node = bestNodeId;
+            point.m_segment = 0;
+            point.m_position = chosen.m_position;
+            point.m_direction = Vector3.zero;
+            point.m_elevation = bestElev;
+            point.m_outside = (chosen.m_flags & NetNode.Flags.Outside) != 0;
+            return true;
+        }
+
+        private static bool TrySnapSegmentAtElevation(NetInfo info, Vector2 spot, float elevation, out NetTool.ControlPoint point)
+        {
+            point = default;
+            NetManager networks = Singleton<NetManager>.instance;
+            float targetY = NetSegment.SampleTerrainHeight(info, new Vector3(spot.x, 0f, spot.y), timeLerp: false, elevation);
+            Vector3 probe = new Vector3(spot.x, targetY, spot.y);
+
+            float bestDistSqr = float.MaxValue;
+            ushort bestSegmentId = 0;
+            Vector3 bestPos = Vector3.zero;
+            Vector3 bestDir = Vector3.zero;
+            float bestElev = 0f;
+
+            for (int id = 1; id < networks.m_segments.m_size; id++)
+            {
+                NetSegment segment = networks.m_segments.m_buffer[id];
+                if ((segment.m_flags & (NetSegment.Flags.Created | NetSegment.Flags.Deleted)) != NetSegment.Flags.Created)
+                    continue;
+                if ((segment.m_flags & RoadsThatCannotBeJoined) != 0)
+                    continue;
+                NetInfo segInfo = segment.Info;
+                if (!AreCompatibleForSnap(info, segInfo))
+                    continue;
+
+                float segRadius = Mathf.Clamp(Mathf.Max(info.m_halfWidth, segInfo.m_halfWidth) + 2f, MinElevationSnapRadiusMetres, MaxElevationSnapRadiusMetres);
+                Bounds bounds = segment.m_bounds;
+                if (spot.x < bounds.min.x - segRadius || spot.x > bounds.max.x + segRadius
+                    || spot.y < bounds.min.z - segRadius || spot.y > bounds.max.z + segRadius)
+                    continue;
+
+                NetNode startNode = networks.m_nodes.m_buffer[segment.m_startNode];
+                NetNode endNode = networks.m_nodes.m_buffer[segment.m_endNode];
+                float startElev = CsaiNetworkLookup.ElevationOf(startNode);
+                float endElev = CsaiNetworkLookup.ElevationOf(endNode);
+
+                segment.GetClosestPositionAndDirection(probe, out Vector3 pos, out Vector3 dir);
+                float dx = pos.x - spot.x;
+                float dz = pos.z - spot.y;
+                float distSqr = dx * dx + dz * dz;
+                if (distSqr > segRadius * segRadius || distSqr >= bestDistSqr)
+                    continue;
+
+                float segElev;
+                if (Mathf.Abs(startElev - endElev) < 0.5f)
+                {
+                    segElev = startElev;
+                }
+                else
+                {
+                    Vector3 span = endNode.m_position - startNode.m_position;
+                    float spanLenSqr = span.x * span.x + span.z * span.z;
+                    float t = spanLenSqr > 1e-4f
+                        ? Mathf.Clamp01(((pos.x - startNode.m_position.x) * span.x + (pos.z - startNode.m_position.z) * span.z) / spanLenSqr)
+                        : 0.5f;
+                    segElev = Mathf.Lerp(startElev, endElev, t);
+                }
+                if ((startElev > 0f || endElev > 0f) && segElev != 0f)
+                    segElev = Mathf.Max(1f, segElev);
+
+                if (!ElevationMatches(info, elevation, segElev))
+                    continue;
+
+                bestDistSqr = distSqr;
+                bestSegmentId = (ushort)id;
+                bestPos = pos;
+                bestDir = dir;
+                bestElev = segElev;
+            }
+
+            if (bestSegmentId == 0)
+                return false;
+
+            NetSegment chosen = networks.m_segments.m_buffer[bestSegmentId];
+            NetNode chosenStart = networks.m_nodes.m_buffer[chosen.m_startNode];
+            NetNode chosenEnd = networks.m_nodes.m_buffer[chosen.m_endNode];
+
+            if ((bestPos - chosenStart.m_position).sqrMagnitude < SegmentEndNodeSnapRadiusSqr
+                && (chosenStart.m_flags & JunctionsThatCannotBeJoined) == 0)
+            {
+                float startElev = CsaiNetworkLookup.ElevationOf(chosenStart);
+                if (ElevationMatches(info, elevation, startElev))
+                {
+                    point.m_node = chosen.m_startNode;
+                    point.m_segment = 0;
+                    point.m_position = chosenStart.m_position;
+                    point.m_direction = chosen.m_startDirection;
+                    point.m_elevation = startElev;
+                    point.m_outside = (chosenStart.m_flags & NetNode.Flags.Outside) != 0;
+                    return true;
+                }
+            }
+            if ((bestPos - chosenEnd.m_position).sqrMagnitude < SegmentEndNodeSnapRadiusSqr
+                && (chosenEnd.m_flags & JunctionsThatCannotBeJoined) == 0)
+            {
+                float endElev = CsaiNetworkLookup.ElevationOf(chosenEnd);
+                if (ElevationMatches(info, elevation, endElev))
+                {
+                    point.m_node = chosen.m_endNode;
+                    point.m_segment = 0;
+                    point.m_position = chosenEnd.m_position;
+                    point.m_direction = chosen.m_endDirection;
+                    point.m_elevation = endElev;
+                    point.m_outside = (chosenEnd.m_flags & NetNode.Flags.Outside) != 0;
+                    return true;
+                }
+            }
+
+            point.m_node = 0;
+            point.m_segment = bestSegmentId;
+            point.m_position = bestPos;
+            point.m_direction = bestDir;
+            point.m_elevation = bestElev;
+            point.m_outside = false;
+            return true;
         }
 
         private static NetworkOutcome Create(NetworkPlan network, bool test)
