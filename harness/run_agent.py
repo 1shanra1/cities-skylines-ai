@@ -379,12 +379,79 @@ QUOTA_ERROR_RE = re.compile(
 
 
 @dataclass(frozen=True)
+class ScenarioRules:
+    win_pop: int | None = None
+    win_traffic: int | None = None
+    lose_pop: int | None = None
+    max_game_days: float | None = None
+    start_game_date: datetime | None = None
+
+    @property
+    def active(self) -> bool:
+        return any(v is not None for v in (self.win_pop, self.win_traffic, self.lose_pop, self.max_game_days))
+
+    def to_dict(self) -> dict:
+        return {
+            "win_pop": self.win_pop,
+            "win_traffic": self.win_traffic,
+            "lose_pop": self.lose_pop,
+            "max_game_days": self.max_game_days,
+            "start_game_date": self.start_game_date.strftime("%Y-%m-%d %H:%M") if self.start_game_date else None,
+        }
+
+
+def _parse_cs_date(raw: str | None) -> datetime | None:
+    if not raw:
+        return None
+    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(raw.strip(), fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def evaluate_scenario_rules(rules: ScenarioRules | None, sample: dict | None) -> dict | None:
+    if rules is None or not rules.active or not sample:
+        return None
+    pop = sample.get("population")
+    flow = sample.get("traffic_flow_pct")
+    gdate_str = sample.get("game_date")
+    gdate = _parse_cs_date(gdate_str)
+    elapsed_days: float | None = None
+    if rules.start_game_date is not None and gdate is not None:
+        elapsed_days = round((gdate - rules.start_game_date).total_seconds() / 86400.0, 2)
+
+    base = {
+        "game_date": gdate_str,
+        "game_days_elapsed": elapsed_days,
+        "game_weeks_elapsed": round(elapsed_days / 7.0, 1) if elapsed_days is not None else None,
+        "population": pop,
+        "traffic_flow_pct": flow,
+    }
+    # Check win first (simultaneous conditions)
+    has_win = rules.win_pop is not None or rules.win_traffic is not None
+    if has_win:
+        pop_ok = True if rules.win_pop is None else (pop is not None and int(pop) > rules.win_pop)
+        flow_ok = True if rules.win_traffic is None else (flow is not None and int(flow) > rules.win_traffic)
+        if pop_ok and flow_ok:
+            return base | {"outcome": "win", "reason": f"Met all win targets (pop={pop}, traffic={flow}%)"}
+    # Check lose conditions
+    if rules.lose_pop is not None and pop is not None and int(pop) < rules.lose_pop:
+        return base | {"outcome": "lose_population", "reason": f"Population fell below {rules.lose_pop:,} ({pop:,})"}
+    if rules.max_game_days is not None and elapsed_days is not None and elapsed_days >= rules.max_game_days:
+        return base | {"outcome": "lose_time_limit", "reason": f"In-game time limit reached ({elapsed_days:.1f} / {rules.max_game_days:g} days)"}
+    return None
+
+
+@dataclass(frozen=True)
 class SessionOutcome:
     exit_code: int
     timed_out: bool
     overhead: float
     quota_reason: str | None = None
     fatal_error: str | None = None
+    scenario_result: dict | None = None
 
 
 def _short_err(text: str, limit: int = 240) -> str:
@@ -461,6 +528,7 @@ def run_agent(
     telemetry: TelemetryRecorder | None = None,
     duration_minutes: float | None = None,
     task_file: str = "",
+    scenario_rules: ScenarioRules | None = None,
 ) -> SessionOutcome:
     session_num = len((existing_details or {}).get("sessions") or [1]) + 1 if resuming else 1
     container_name = f"csai-{folders.run_id}-s{session_num}" if resuming else f"csai-{folders.run_id}"
@@ -469,11 +537,13 @@ def run_agent(
 
     hook_overhead = [0.0]
     hook_lock = threading.Lock()
+    scenario_hit: list[dict | None] = [None]
 
     def on_advance(answer: dict) -> None:
         t_hook = time.monotonic()
         try:
             traffic_pct: int | None = None
+            latest = None
             if telemetry is not None:
                 drained = telemetry.drain_after_advance()
                 latest = drained[-1] if drained else telemetry.last_sample
@@ -481,6 +551,13 @@ def run_agent(
                     traffic_pct = int(latest["traffic_flow_pct"])
             if evolution is not None and not answer.get("bailout"):
                 evolution.on_advance_time_reply(answer, traffic_flow_pct=traffic_pct)
+            if scenario_rules is not None and scenario_rules.active and scenario_hit[0] is None and latest:
+                result = evaluate_scenario_rules(scenario_rules, latest)
+                if result is not None:
+                    scenario_hit[0] = result
+                    tag = "SCENARIO VICTORY" if result["outcome"] == "win" else "SCENARIO ENDED"
+                    print(f"{tag}: {result['reason']} — stopping {container_name} cleanly...", flush=True)
+                    threading.Thread(target=stop_container, args=(container_name,), daemon=True).start()
         finally:
             dt = time.monotonic() - t_hook
             with hook_lock:
@@ -570,7 +647,14 @@ def run_agent(
                             fatal_error = _short_err(new_stderr.splitlines()[-1])
                     except OSError:
                         pass
-                return SessionOutcome(exit_code, timed_out.is_set(), hook_overhead[0], quota_reason, fatal_error)
+                return SessionOutcome(
+                    exit_code,
+                    timed_out.is_set(),
+                    hook_overhead[0],
+                    quota_reason,
+                    fatal_error,
+                    scenario_result=scenario_hit[0],
+                )
             except KeyboardInterrupt:
                 kill_container(container_name)
                 process.kill()
@@ -625,6 +709,7 @@ def run_with_optional_duration(
     evolution: EvolutionRecorder | None = None,
     telemetry: TelemetryRecorder | None = None,
     task_file: str = "",
+    scenario_rules: ScenarioRules | None = None,
 ) -> tuple[int, bool]:
     """Run the agent (optionally with a timed budget). Returns (exit_code, paused_early)."""
     if duration_minutes is None:
@@ -639,8 +724,13 @@ def run_with_optional_duration(
             telemetry=telemetry,
             duration_minutes=None,
             task_file=task_file,
+            scenario_rules=scenario_rules,
         )
         details = load_run_details(folders.logs)
+        if outcome.scenario_result is not None:
+            details["scenario_result"] = outcome.scenario_result
+            _mark_run_completed(folders.logs, details)
+            return 0, False
         if outcome.quota_reason:
             _mark_run_paused(
                 folders.logs,
@@ -666,6 +756,7 @@ def run_with_optional_duration(
     details = existing_details
     use_fresh = fresh_context
     quick_exits = 0
+    scenario_result: dict | None = None
 
     while True:
         remaining = deadline - time.monotonic()
@@ -684,11 +775,17 @@ def run_with_optional_duration(
             telemetry=telemetry,
             duration_minutes=duration_minutes,
             task_file=task_file,
+            scenario_rules=scenario_rules,
         )
         # Credit back any host cinema/telemetry hook time so timed budgets remain fair vs --no-cinema
         deadline += outcome.overhead
         elapsed_turn = time.monotonic() - t0
         details = load_run_details(folders.logs)
+        if outcome.scenario_result is not None:
+            scenario_result = outcome.scenario_result
+            details["scenario_result"] = scenario_result
+            save_run_details(folders.logs, details)
+            break
         if (folders.game_state / BAILOUT_FILE).exists():
             _mark_run_completed(folders.logs, details)
             return outcome.exit_code, False
@@ -757,8 +854,18 @@ def run_with_optional_duration(
     sid = details.get("session_id")
     use_fresh = not sid
     mode_note = "fresh context" if use_fresh else f"session {sid}"
-    print(f"Time's up ({dur_label} min elapsed) — sending wrap-up message to {agent.name} ({mode_note})...", flush=True)
-    prompt = resume_briefing(folders, details, WRAP_UP_MESSAGE, fresh_context=use_fresh)
+    if scenario_result is not None:
+        outcome_label = "VICTORY" if scenario_result["outcome"] == "win" else "DEFEAT"
+        wrap_msg = (
+            f"The scenario has ended ({outcome_label}: {scenario_result['reason']}). "
+            "Do not make further changes to the city. Update your notes/ with a brief final summary and reflection "
+            "(including anything about the tools that was confusing or got in your way), then write a concise final report and end your turn."
+        )
+        print(f"Scenario ended ({outcome_label}) — sending final reflection wrap-up to {agent.name} ({mode_note})...", flush=True)
+    else:
+        wrap_msg = WRAP_UP_MESSAGE
+        print(f"Time's up ({dur_label} min elapsed) — sending wrap-up message to {agent.name} ({mode_note})...", flush=True)
+    prompt = resume_briefing(folders, details, wrap_msg, fresh_context=use_fresh)
     wrap_run = AgentRun(
         task=prompt,
         system_prompt=current_run.system_prompt,
@@ -982,6 +1089,10 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--fresh-context", action="store_true", help="with --resume, start a new conversation while keeping the same notes/ folder and run logs")
     parser.add_argument("--no-cinema", action="store_true", help="disable automatic neutral evolution timelapse and end-of-run 3D walkthrough video")
     parser.add_argument("--load-save", metavar="SAVE", help="reload this Cities: Skylines save before starting the run (for reproducible batch evals)")
+    parser.add_argument("--win-pop", type=int, help="scenario win condition: population strictly above this threshold")
+    parser.add_argument("--win-traffic", type=int, help="scenario win condition: average traffic flow %% strictly above this threshold")
+    parser.add_argument("--lose-pop", type=int, help="scenario lose condition: population strictly below this threshold")
+    parser.add_argument("--max-game-days", type=float, help="scenario lose/stop condition: in-game days elapsed from start date")
     parser.add_argument("--no-auto-save", action="store_true", help="disable automatic end-of-run city .crp save")
     parser.add_argument("--dry-run", action="store_true", help="print the command instead of starting the agent")
     args = parser.parse_args()
@@ -1076,6 +1187,14 @@ def run_resumed(arguments: argparse.Namespace) -> int:
 
     telemetry = TelemetryRecorder(folders.logs)
     telemetry.capture_snapshot("resume")
+    saved_rules = details.get("scenario_rules") if isinstance(details.get("scenario_rules"), dict) else {}
+    scenario_rules = ScenarioRules(
+        win_pop=arguments.win_pop if arguments.win_pop is not None else saved_rules.get("win_pop"),
+        win_traffic=arguments.win_traffic if arguments.win_traffic is not None else saved_rules.get("win_traffic"),
+        lose_pop=arguments.lose_pop if arguments.lose_pop is not None else saved_rules.get("lose_pop"),
+        max_game_days=arguments.max_game_days if arguments.max_game_days is not None else saved_rules.get("max_game_days"),
+        start_game_date=_parse_cs_date(saved_rules.get("start_game_date")),
+    )
     evolution = None if arguments.no_cinema else EvolutionRecorder(folders.logs)
     mode_note = "fresh context" if use_fresh else f"session {prior_sid}"
     print(f"Resuming {agent.name} ({mode_note}); logs in {folders.logs}", flush=True)
@@ -1093,6 +1212,7 @@ def run_resumed(arguments: argparse.Namespace) -> int:
             fresh_context=use_fresh,
             evolution=evolution,
             telemetry=telemetry,
+            scenario_rules=scenario_rules if scenario_rules.active else None,
         )
         return exit_code
     except KeyboardInterrupt:
@@ -1158,10 +1278,19 @@ def main() -> int:
     telemetry = TelemetryRecorder(folders.logs)
     start_sample = telemetry.capture_snapshot("start")
     start_traffic_pct = int(start_sample["traffic_flow_pct"]) if (start_sample and start_sample.get("traffic_flow_pct") is not None) else None
+    scenario_rules = ScenarioRules(
+        win_pop=arguments.win_pop,
+        win_traffic=arguments.win_traffic,
+        lose_pop=arguments.lose_pop,
+        max_game_days=arguments.max_game_days,
+        start_game_date=_parse_cs_date(start_sample.get("game_date") if start_sample else None),
+    )
     evolution = None if arguments.no_cinema else EvolutionRecorder(folders.logs)
     if evolution is not None:
         evolution.capture(force=True, traffic_flow_pct=start_traffic_pct)
     print(f"Running {agent.name}; logs in {folders.logs}", flush=True)
+    if scenario_rules.active:
+        print(f"Scenario rules active: {scenario_rules.to_dict()}", flush=True)
     exit_code = 1
     paused_early = False
     interrupted = False
@@ -1174,7 +1303,12 @@ def main() -> int:
             evolution=evolution,
             telemetry=telemetry,
             task_file=arguments.task.name,
+            scenario_rules=scenario_rules if scenario_rules.active else None,
         )
+        if scenario_rules.active and (folders.logs / "run.json").exists():
+            d = load_run_details(folders.logs)
+            d["scenario_rules"] = scenario_rules.to_dict()
+            save_run_details(folders.logs, d)
         return exit_code
     except KeyboardInterrupt:
         interrupted = True
