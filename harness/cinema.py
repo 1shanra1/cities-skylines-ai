@@ -17,12 +17,23 @@ from csai import DEFAULT_MOD_HOST, DEFAULT_MOD_PORT, FIELD_SEPARATOR, format_mon
 REPOSITORY = Path(__file__).resolve().parent.parent
 RUNS = REPOSITORY / "runs"
 
-EVOLUTION_WIDTH_PX = 1280
-EVOLUTION_HEIGHT_PX = 720
+EVOLUTION_WIDTH_PX = 1920
+EVOLUTION_HEIGHT_PX = 1080
 EVOLUTION_TILT = 46.0
 EVOLUTION_ROTATION = 35.0
 EVOLUTION_MIN_DAYS = 14.0
 EVOLUTION_JPG_QUALITY = 90
+
+TILE_SIZE_METRES = 1920.0
+TILES_PER_SIDE = 5
+MOSAIC_TILE_PX = 1280
+MOSAIC_TILT = 90.0
+MOSAIC_ROTATION = 0.0
+MOSAIC_JPG_QUALITY = 94
+
+TILE_TOUR_CLIP_SECONDS = 4.0
+TILE_TOUR_HERO_SECONDS = 5.0
+TILE_TOUR_XFADE_SECONDS = 0.5
 
 TRAFFIC_TILT = 89.0
 TRAFFIC_ROTATION = 0.0
@@ -609,6 +620,316 @@ def record_walkthrough(
     return out_mp4
 
 
+def owned_tiles_list(
+    *,
+    host: str = DEFAULT_MOD_HOST,
+    port: int = DEFAULT_MOD_PORT,
+) -> list[tuple[int, int]]:
+    """Return owned tile (col, row) coordinates in 0..4 grid order."""
+    ans = send_mod("map_tiles", host=host, port=port, timeout=15)
+    states = ans.get("tiles") or ans.get("states") or []
+    owned: list[tuple[int, int]] = []
+    for idx, state in enumerate(states):
+        if str(state).lower() == "owned":
+            row, col = divmod(idx, TILES_PER_SIDE)
+            owned.append((col, row))
+    if not owned:
+        owned.append((2, 2))
+    return owned
+
+
+def tile_centre(col: int, row: int) -> tuple[float, float]:
+    return (col - 2) * TILE_SIZE_METRES, (row - 2) * TILE_SIZE_METRES
+
+
+def tile_district_labels(
+    *,
+    host: str = DEFAULT_MOD_HOST,
+    port: int = DEFAULT_MOD_PORT,
+) -> dict[tuple[int, int], list[str]]:
+    """Map each tile (col, row) to named districts inside it, sorted by population descending."""
+    by_tile: dict[tuple[int, int], list[tuple[int, str]]] = {}
+    try:
+        ans = send_mod("districts", host=host, port=port, timeout=15)
+    except CinemaError:
+        return {}
+    for raw in ans.get("districts") or []:
+        parts = str(raw).split(FIELD_SEPARATOR)
+        if len(parts) < 6:
+            continue
+        name = parts[1].strip()
+        if not name:
+            continue
+        try:
+            cx = float(parts[3])
+            cz = float(parts[4])
+            pop = int(float(parts[5]))
+        except ValueError:
+            continue
+        col = int((cx + 4800.0) // TILE_SIZE_METRES)
+        row = int((cz + 4800.0) // TILE_SIZE_METRES)
+        if 0 <= col < TILES_PER_SIDE and 0 <= row < TILES_PER_SIDE:
+            by_tile.setdefault((col, row), []).append((pop, name))
+    out: dict[tuple[int, int], list[str]] = {}
+    for key, entries in by_tile.items():
+        entries.sort(key=lambda item: (-item[0], item[1]))
+        out[key] = [name for _, name in entries]
+    return out
+
+
+def stamp_caption_pill_bottom_left(
+    image_path: Path,
+    label: str,
+    *,
+    quality: int = 92,
+) -> None:
+    with Image.open(image_path) as im:
+        rgba = im.convert("RGBA")
+        w, h = rgba.size
+        overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(overlay)
+        font = load_hud_font(24)
+        pad_x, pad_y = 18, 11
+        margin = 28
+        bbox = draw.textbbox((0, 0), label, font=font)
+        tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+        box_w = tw + pad_x * 2
+        box_h = th + pad_y * 2
+        x0 = margin
+        y0 = h - margin - box_h
+        draw.rounded_rectangle([x0, y0, x0 + box_w, y0 + box_h], radius=12, fill=(14, 18, 24, 205))
+        draw.text((x0 + pad_x - bbox[0], y0 + pad_y - bbox[1]), label, font=font, fill=(242, 244, 248, 255))
+        combined = Image.alpha_composite(rgba, overlay).convert("RGB")
+        combined.save(image_path, quality=quality)
+
+
+def capture_tile_mosaic(
+    out_path: Path,
+    *,
+    overlay: str = "plain",
+    tile_px: int = MOSAIC_TILE_PX,
+    owned_only: bool = False,
+    stamp_hud: bool = True,
+    host: str = DEFAULT_MOD_HOST,
+    port: int = DEFAULT_MOD_PORT,
+) -> Path:
+    """Shoot each tile straight down (90 deg, 1920 m footprint) and stitch into one crisp mosaic."""
+    owned = owned_tiles_list(host=host, port=port)
+    owned_set = set(owned)
+    min_col = min(c for c, _ in owned)
+    max_col = max(c for c, _ in owned)
+    min_row = min(r for _, r in owned)
+    max_row = max(r for _, r in owned)
+    cols = max_col - min_col + 1
+    rows = max_row - min_row + 1
+
+    canvas = Image.new("RGB", (cols * tile_px, rows * tile_px), (18, 22, 28))
+    with tempfile.TemporaryDirectory(prefix="csai-mosaic-") as tmp_dir:
+        tmp_root = Path(tmp_dir)
+        for row in range(min_row, max_row + 1):
+            for col in range(min_col, max_col + 1):
+                if owned_only and (col, row) not in owned_set:
+                    continue
+                cx, cz = tile_centre(col, row)
+                tile_file = tmp_root / f"tile_{col}_{row}.jpg"
+                send_mod(
+                    "cinema_shot",
+                    f"{cx:.1f}", f"{cz:.1f}", f"{TILE_SIZE_METRES:.1f}",
+                    f"{MOSAIC_ROTATION:.1f}", f"{MOSAIC_TILT:.1f}",
+                    tile_px, tile_px,
+                    str(tile_file), MOSAIC_JPG_QUALITY, overlay,
+                    host=host, port=port, timeout=45,
+                )
+                if tile_file.is_file():
+                    with Image.open(tile_file) as tile_im:
+                        if tile_im.size != (tile_px, tile_px):
+                            tile_im = tile_im.resize((tile_px, tile_px), Image.Resampling.LANCZOS)
+                        paste_x = (col - min_col) * tile_px
+                        # Higher row (+z) is visually UP in straight-down rotation=0 renders.
+                        paste_y = (max_row - row) * tile_px
+                        canvas.paste(tile_im, (paste_x, paste_y))
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_out = out_path.parent / f".{out_path.name}.tmp{out_path.suffix or '.jpg'}"
+    if out_path.suffix.lower() == ".png":
+        canvas.save(tmp_out, format="PNG")
+    else:
+        canvas.save(tmp_out, format="JPEG", quality=MOSAIC_JPG_QUALITY)
+    tmp_out.replace(out_path)
+
+    if stamp_hud:
+        try:
+            snap = send_mod("telemetry", "mosaic", host=host, port=port, timeout=20)
+            date_str = str(snap.get("game_date") or "").split(" ")[0]
+            pop = int(snap.get("population") or 0)
+            title = "Satellite Mosaic" if overlay == "plain" else f"Mosaic ({overlay.replace('_', ' ').title()})"
+            label = f"{title}   ·   {date_str}   ·   Pop {pop:,}   ·   {len(owned)} Tiles ({cols}×{rows})"
+            stamp_hud_pill(out_path, label, quality=MOSAIC_JPG_QUALITY)
+        except (CinemaError, OSError):
+            pass
+
+    return out_path
+
+
+def _encode_clip(frames_dir: Path, out_mp4: Path, fps: int, ffmpeg: str) -> None:
+    cmd = [
+        ffmpeg, "-y",
+        "-framerate", str(fps),
+        "-i", str(frames_dir / "frame_%05d.jpg"),
+        "-c:v", "libx264", "-preset", "slow", "-crf", "18",
+        "-pix_fmt", "yuv420p",
+        "-movflags", "+faststart",
+        str(out_mp4),
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0:
+        raise CinemaError(f"ffmpeg failed encoding tile clip: {res.stderr[-400:]}")
+
+
+def _concat_clips_xfade(
+    clips: list[tuple[Path, float]],
+    out_mp4: Path,
+    *,
+    xfade_seconds: float,
+    ffmpeg: str,
+) -> None:
+    if len(clips) == 1:
+        shutil.copy2(clips[0][0], out_mp4)
+        return
+    inputs: list[str] = []
+    for clip_path, _ in clips:
+        inputs.extend(["-i", str(clip_path)])
+    filters: list[str] = []
+    prev_label = "[0:v]"
+    accumulated = clips[0][1]
+    for i in range(1, len(clips)):
+        offset = max(0.1, accumulated - xfade_seconds)
+        next_label = f"[v{i}]" if i < len(clips) - 1 else "[vout]"
+        filters.append(
+            f"{prev_label}[{i}:v]xfade=transition=fade:duration={xfade_seconds:.2f}:offset={offset:.3f}{next_label}"
+        )
+        prev_label = next_label
+        accumulated = offset + clips[i][1]
+    cmd = [
+        ffmpeg, "-y",
+        *inputs,
+        "-filter_complex", ";".join(filters),
+        "-map", "[vout]",
+        "-c:v", "libx264", "-preset", "slow", "-crf", "18",
+        "-pix_fmt", "yuv420p",
+        "-movflags", "+faststart",
+        str(out_mp4),
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0:
+        raise CinemaError(f"ffmpeg failed stitching tile walkthrough: {res.stderr[-400:]}")
+
+
+def record_tile_walkthrough(
+    out_mp4: Path,
+    *,
+    clip_seconds: float = TILE_TOUR_CLIP_SECONDS,
+    hero_seconds: float = TILE_TOUR_HERO_SECONDS,
+    xfade_seconds: float = TILE_TOUR_XFADE_SECONDS,
+    fps: int = WALKTHROUGH_FPS,
+    live: bool = True,
+    width_px: int = WALKTHROUGH_WIDTH_PX,
+    height_px: int = WALKTHROUGH_HEIGHT_PX,
+    host: str = DEFAULT_MOD_HOST,
+    port: int = DEFAULT_MOD_PORT,
+) -> Path:
+    """Film a close-up 3D glide over each owned tile, crossfaded with a final wide hero pull-back."""
+    ffmpeg = ensure_ffmpeg()
+    owned = owned_tiles_list(host=host, port=port)
+    # Geographic sweep: south-to-north (row ascending), west-to-east (col ascending)
+    owned.sort(key=lambda t: (t[1], t[0]))
+    districts_by_tile = tile_district_labels(host=host, port=port)
+    bounds = send_mod("city_bounds", host=host, port=port, timeout=15)
+    snap = send_mod("telemetry", "tile_tour", host=host, port=port, timeout=20)
+    city_pop = int(snap.get("population") or 0)
+    date_str = str(snap.get("game_date") or "").split(" ")[0]
+
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    tmp_mp4 = out_mp4.parent / f".{out_mp4.name}.tmp.mp4"
+    clips: list[tuple[Path, float]] = []
+
+    with tempfile.TemporaryDirectory(prefix="csai-tile-tour-") as work_dir:
+        work = Path(work_dir)
+        for idx, (col, row) in enumerate(owned):
+            cx, cz = tile_centre(col, row)
+            base_rot = (25.0 + idx * 35.0) % 360.0
+            waypoints = [
+                (0.00, cx - 180.0, cz - 140.0, 960.0, base_rot, 34.0),
+                (0.50, cx, cz, 760.0, base_rot + 22.0, 28.0),
+                (1.00, cx + 180.0, cz + 140.0, 880.0, base_rot + 42.0, 31.0),
+            ]
+            frames_dir = work / f"frames_tile_{idx:02d}"
+            frames_dir.mkdir(parents=True, exist_ok=True)
+            send_mod(
+                "cinema_tour",
+                str(frames_dir),
+                width_px,
+                height_px,
+                fps,
+                f"{clip_seconds:.2f}",
+                "live" if live else "paused",
+                format_waypoints(waypoints),
+                host=host,
+                port=port,
+                timeout=None,
+            )
+            names = districts_by_tile.get((col, row)) or []
+            if names:
+                caption = " · ".join(names[:3])
+            else:
+                caption = f"Tile ({col - 2:+d}, {row - 2:+d})"
+            for frame_file in sorted(frames_dir.glob("frame_*.jpg")):
+                stamp_caption_pill_bottom_left(frame_file, caption)
+            clip_mp4 = work / f"clip_{idx:02d}.mp4"
+            _encode_clip(frames_dir, clip_mp4, fps, ffmpeg)
+            clips.append((clip_mp4, clip_seconds))
+
+        # Final wide hero pull-back over the whole built metropolis
+        bx = float(bounds.get("built_cx") or 0.0)
+        bz = float(bounds.get("built_cz") or 0.0)
+        span = max(
+            float(bounds.get("built_max_x", 960.0)) - float(bounds.get("built_min_x", -960.0)),
+            float(bounds.get("built_max_z", 960.0)) - float(bounds.get("built_min_z", -960.0)),
+            1920.0,
+        )
+        wide = min(4600.0, max(1600.0, span * 0.92))
+        hero_waypoints = [
+            (0.00, bx, bz, wide * 0.62, 22.0, 34.0),
+            (1.00, bx, bz, wide, 58.0, 44.0),
+        ]
+        hero_frames = work / "frames_hero"
+        hero_frames.mkdir(parents=True, exist_ok=True)
+        send_mod(
+            "cinema_tour",
+            str(hero_frames),
+            width_px,
+            height_px,
+            fps,
+            f"{hero_seconds:.2f}",
+            "live" if live else "paused",
+            format_waypoints(hero_waypoints),
+            host=host,
+            port=port,
+            timeout=None,
+        )
+        hero_caption = f"Full Metropolis · Pop {city_pop:,} · {len(owned)} Tiles · {date_str}"
+        for frame_file in sorted(hero_frames.glob("frame_*.jpg")):
+            stamp_caption_pill_bottom_left(frame_file, hero_caption)
+        hero_mp4 = work / "clip_hero.mp4"
+        _encode_clip(hero_frames, hero_mp4, fps, ffmpeg)
+        clips.append((hero_mp4, hero_seconds))
+
+        _concat_clips_xfade(clips, tmp_mp4, xfade_seconds=xfade_seconds, ffmpeg=ffmpeg)
+
+    tmp_mp4.replace(out_mp4)
+    return out_mp4
+
+
 def resolve_run_dir(run_ref: str) -> Path:
     candidate = Path(run_ref)
     if candidate.is_dir():
@@ -647,6 +968,22 @@ def main() -> int:
     plates = sub.add_parser("plates", help="capture standardized top-down visual report card plates into runs/<RUN>/snapshots/")
     plates.add_argument("--run", required=True, help="run ID or path")
 
+    mosaic = sub.add_parser("mosaic", help="capture straight-down tile-by-tile shots and stitch into a high-res satellite mosaic")
+    mosaic.add_argument("--out", type=Path, required=True, help="output JPG or PNG path")
+    mosaic.add_argument("--overlay", default="plain", help="overlay view (plain, traffic, transport, land_value, pollution, noise_pollution, districts)")
+    mosaic.add_argument("--tile-px", type=int, default=MOSAIC_TILE_PX, help=f"square pixel resolution per tile (default {MOSAIC_TILE_PX})")
+    mosaic.add_argument("--owned-only", action="store_true", help="leave unowned bounding-box tiles blank instead of shooting surrounding terrain")
+    mosaic.add_argument("--no-hud", action="store_true", help="omit the top-left HUD pill")
+
+    ttour = sub.add_parser("tile-tour", help="film a close-up 1080p 3D walkthrough scene per owned tile, crossfaded with a wide hero finale")
+    ttour.add_argument("--out", type=Path, required=True, help="output MP4 path")
+    ttour.add_argument("--clip-seconds", type=float, default=TILE_TOUR_CLIP_SECONDS, help=f"seconds per tile clip (default {TILE_TOUR_CLIP_SECONDS:g})")
+    ttour.add_argument("--hero-seconds", type=float, default=TILE_TOUR_HERO_SECONDS, help=f"seconds for final wide hero pull-back (default {TILE_TOUR_HERO_SECONDS:g})")
+    ttour.add_argument("--fps", type=int, default=WALKTHROUGH_FPS, help=f"frames per second (default {WALKTHROUGH_FPS})")
+    ttour.add_argument("--paused", action="store_true", help="keep the city paused instead of filming live 1x traffic")
+    ttour.add_argument("--width", type=int, default=WALKTHROUGH_WIDTH_PX, help=f"video width in pixels (default {WALKTHROUGH_WIDTH_PX})")
+    ttour.add_argument("--height", type=int, default=WALKTHROUGH_HEIGHT_PX, help=f"video height in pixels (default {WALKTHROUGH_HEIGHT_PX})")
+
     args = parser.parse_args()
     try:
         if args.command == "walkthrough":
@@ -660,6 +997,28 @@ def main() -> int:
             )
             size_mb = out.stat().st_size / (1024 * 1024)
             print(f"Saved walkthrough video: {out} ({size_mb:.1f} MB)")
+        elif args.command == "tile-tour":
+            out = record_tile_walkthrough(
+                args.out.resolve(),
+                clip_seconds=args.clip_seconds,
+                hero_seconds=args.hero_seconds,
+                fps=args.fps,
+                live=not args.paused,
+                width_px=args.width,
+                height_px=args.height,
+            )
+            size_mb = out.stat().st_size / (1024 * 1024)
+            print(f"Saved tile-by-tile walkthrough video: {out} ({size_mb:.1f} MB)")
+        elif args.command == "mosaic":
+            out = capture_tile_mosaic(
+                args.out.resolve(),
+                overlay=args.overlay,
+                tile_px=args.tile_px,
+                owned_only=args.owned_only,
+                stamp_hud=not args.no_hud,
+            )
+            size_mb = out.stat().st_size / (1024 * 1024)
+            print(f"Saved tile-by-tile mosaic: {out} ({size_mb:.1f} MB)")
         elif args.command == "shot":
             bounds = send_mod("city_bounds", timeout=15)
             cx, cz, w, rot, tilt, _ = evolution_camera_view(bounds)
