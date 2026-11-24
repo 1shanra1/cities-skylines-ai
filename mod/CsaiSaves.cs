@@ -155,6 +155,45 @@ namespace CitiesSkylinesAI
             return CsaiJson.Ok("loading", matchedName, "city_name", cityName);
         }
 
+        public static string ListMaps()
+        {
+            List<string> rows = new List<string>();
+            CsaiMainThread.RunOverFrames(CollectMapsRoutine(rows));
+            return CsaiJson.Ok("maps", rows.ToArray());
+        }
+
+        public static string NewGame(string rawMapName, string rawCityName)
+        {
+            string query = (rawMapName ?? "").Trim();
+            if (query.EndsWith(".crp", StringComparison.OrdinalIgnoreCase))
+                query = query.Substring(0, query.Length - 4);
+            if (string.IsNullOrEmpty(query))
+                return CsaiJson.Error("map name is required");
+
+            string cityName = string.IsNullOrEmpty((rawCityName ?? "").Trim()) ? query : rawCityName.Trim();
+            string error = null;
+            string matchedMap = null;
+            Package.Asset targetAsset = null;
+            SimulationMetaData metaData = null;
+
+            CsaiMainThread.RunOverFrames(ResolveMapRoutine(
+                query,
+                cityName,
+                (name, asset, ngs) =>
+                {
+                    matchedMap = name;
+                    targetAsset = asset;
+                    metaData = ngs;
+                },
+                msg => error = msg));
+
+            if (!string.IsNullOrEmpty(error))
+                return CsaiJson.Error(error);
+
+            CsaiMainThread.Post(TriggerLoadRoutine(targetAsset, metaData));
+            return CsaiJson.Ok("loading", matchedMap, "city_name", cityName);
+        }
+
         private static string SanitizeSaveName(string raw)
         {
             string name = (raw ?? "").Trim();
@@ -310,6 +349,114 @@ namespace CitiesSkylinesAI
             }
 
             onResolved(matched.name, meta.cityName ?? "", meta.assetRef, ngs);
+        }
+
+        private static IEnumerator CollectMapsRoutine(List<string> rows)
+        {
+            char sep = CsaiBridgeFormat.Separator;
+            foreach (Package.Asset item in PackageManager.FilterAssets(UserAssetType.MapMetaData))
+            {
+                if (item == null || !item.isEnabled)
+                    continue;
+                MapMetaData meta;
+                try
+                {
+                    meta = item.Instantiate<MapMetaData>();
+                }
+                catch
+                {
+                    continue;
+                }
+                if (meta == null || !meta.isPublished)
+                    continue;
+                string path = item.package != null ? (item.package.packagePath ?? "") : "";
+                rows.Add(string.Join(sep.ToString(), new[]
+                {
+                    meta.mapName ?? "",
+                    item.name ?? "",
+                    meta.environment ?? "",
+                    path,
+                }));
+            }
+            yield break;
+        }
+
+        private static IEnumerator ResolveMapRoutine(
+            string query,
+            string cityName,
+            Action<string, Package.Asset, SimulationMetaData> onResolved,
+            Action<string> onError)
+        {
+            if (!Singleton<LoadingManager>.exists || Singleton<LoadingManager>.instance.m_currentlyLoading)
+            {
+                onError("another level load is already in progress");
+                yield break;
+            }
+            if (SavePanel.isSaving)
+            {
+                onError("cannot load while a save is in progress");
+                yield break;
+            }
+
+            Package.Asset matched = null;
+            MapMetaData matchedMeta = null;
+            List<string> available = new List<string>();
+            foreach (Package.Asset item in PackageManager.FilterAssets(UserAssetType.MapMetaData))
+            {
+                if (item == null || !item.isEnabled)
+                    continue;
+                MapMetaData meta;
+                try
+                {
+                    meta = item.Instantiate<MapMetaData>();
+                }
+                catch
+                {
+                    continue;
+                }
+                if (meta == null || !meta.isPublished)
+                    continue;
+                string mapName = meta.mapName ?? "";
+                string assetName = item.name ?? "";
+                available.Add(string.IsNullOrEmpty(mapName) ? assetName : mapName);
+                if (string.Equals(mapName, query, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(assetName, query, StringComparison.OrdinalIgnoreCase))
+                {
+                    matched = item;
+                    matchedMeta = meta;
+                    break;
+                }
+            }
+
+            if (matched == null || matchedMeta == null || matchedMeta.assetRef == null)
+            {
+                available.Sort(StringComparer.OrdinalIgnoreCase);
+                string listing = available.Count > 0 ? string.Join(", ", available.ToArray()) : "(none)";
+                onError($"map '{query}' not found. Available maps: {listing}");
+                yield break;
+            }
+
+            SimulationMetaData ngs = new SimulationMetaData
+            {
+                m_CityName = cityName,
+                m_gameInstanceIdentifier = Guid.NewGuid().ToString(),
+                m_invertTraffic = SimulationMetaData.MetaBool.False,
+                m_disableAchievements = SimulationMetaData.MetaBool.False,
+                m_updateMode = SimulationManager.UpdateMode.NewGameFromMap,
+                m_environment = matchedMeta.environment,
+            };
+            if (!string.IsNullOrEmpty(matchedMeta.mapThemeRef))
+            {
+                Package.Asset themeAsset = PackageManager.FindAssetByName(matchedMeta.mapThemeRef, UserAssetType.MapThemeMetaData);
+                if (themeAsset != null)
+                {
+                    ngs.m_MapThemeMetaData = themeAsset.Instantiate<MapThemeMetaData>();
+                    ngs.m_MapThemeMetaData.SetSelfRef(themeAsset);
+                }
+            }
+
+            string resolvedName = string.IsNullOrEmpty(matchedMeta.mapName) ? matched.name : matchedMeta.mapName;
+            onResolved(resolvedName, matchedMeta.assetRef, ngs);
         }
 
         private static IEnumerator TriggerLoadRoutine(Package.Asset assetRef, SimulationMetaData ngs)

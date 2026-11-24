@@ -294,6 +294,10 @@ namespace CitiesSkylinesAI
                 rawName: arguments.Text(0),
                 overwrite: arguments.OptionalText(1) == "overwrite") },
             { "load_save", arguments => CsaiSaves.LoadSave(arguments.Text(0)) },
+            { "list_maps", _ => CsaiSaves.ListMaps() },
+            { "new_game", arguments => CsaiSaves.NewGame(
+                rawMapName: arguments.Text(0),
+                rawCityName: arguments.OptionalText(1)) },
             { "cinema_shot", arguments => CsaiCinema.CinemaShot(
                 new CameraView
                 {
