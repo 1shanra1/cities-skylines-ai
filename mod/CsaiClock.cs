@@ -46,6 +46,7 @@ namespace CitiesSkylinesAI
             ResumeAtFastestSpeed();
 
             bool reachedStop = WaitForStopFrameUnlessStalled(out int popUpsClosed);
+            CsaiPopUps.CloseStoryMessagePanelIfOpen();
             bool bailout = s_bailoutOffered || CsaiPopUps.IsBailoutOffered();
             bool completed = reachedStop && !bailout;
             if (!completed)
@@ -118,6 +119,7 @@ namespace CitiesSkylinesAI
                 {
                     return false;
                 }
+                CsaiPopUps.CloseStoryMessagePanelIfOpen();
             }
             return true;
         }

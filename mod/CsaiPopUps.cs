@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using ColossalFramework;
 using ColossalFramework.Globalization;
+using ColossalFramework.UI;
 
 namespace CitiesSkylinesAI
 {
@@ -37,6 +38,27 @@ namespace CitiesSkylinesAI
             {
                 panel.OnClosed();
                 onClosed();
+            }
+            yield break;
+        }
+
+        public static int CloseStoryMessagePanelIfOpen()
+        {
+            int closed = 0;
+            CsaiMainThread.RunOverFrames(CloseStoryMessages(() => closed++));
+            return closed;
+        }
+
+        private static IEnumerator CloseStoryMessages(System.Action onClosed)
+        {
+            StoryMessagePanel panel = UIView.library?.Get<StoryMessagePanel>("StoryMessagePanel");
+            if (panel != null && panel.component != null)
+            {
+                for (int i = 0; i < 16 && panel.component.isVisible; i++)
+                {
+                    panel.OnOkayButton();
+                    onClosed();
+                }
             }
             yield break;
         }
