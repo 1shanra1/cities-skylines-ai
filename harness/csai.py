@@ -112,7 +112,12 @@ def read_line(connection: socket.socket) -> bytes:
     return received
 
 
+UNLIMITED_MONEY_THRESHOLD_CENTS = 10**15
+
+
 def format_money(cents: int) -> str:
+    if cents >= UNLIMITED_MONEY_THRESHOLD_CENTS:
+        return "Unlimited"
     amount = round(cents / 100)
     return f"-₡{abs(amount):,}" if amount < 0 else f"₡{amount:,}"
 

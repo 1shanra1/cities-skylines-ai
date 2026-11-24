@@ -277,6 +277,10 @@ namespace CitiesSkylinesAI
             { "city_bounds", arguments => CsaiCinema.CityBounds() },
             { "telemetry", arguments => CsaiTelemetry.SnapshotJson(arguments.OptionalText(0)) },
             { "telemetry_drain", arguments => CsaiTelemetry.DrainSamplesJson() },
+            { "list_builtin_mods", _ => CsaiSaves.ListBuiltinMods() },
+            { "set_builtin_mod", arguments => CsaiSaves.SetBuiltinMod(
+                modName: arguments.Text(0),
+                enabled: arguments.Flag(1, "on", "off")) },
             { "list_saves", arguments => CsaiSaves.ListSaves() },
             { "save_city", arguments => CsaiSaves.SaveCity(
                 rawName: arguments.Text(0),

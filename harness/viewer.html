@@ -974,7 +974,9 @@ function renderChartsDrawer(drawer, telemetry, snapshots, summary) {
       const miles = latest.latest_milestone || `${latest.milestones_passed ?? 0} milestones`
       addKpi("Population", (latest.population || 0).toLocaleString(), `${miles} · ${latest.owned_tiles ?? 1} tile${(latest.owned_tiles ?? 1) === 1 ? "" : "s"}`)
       addKpi("Traffic Flow", `${latest.traffic_flow_pct ?? 0}%`, `${latest.road_congested_segments ?? 0} congested (${latest.road_severe_segments ?? 0} severe)`)
-      addKpi("Weekly Cashflow", cfText, `Treasury ₡${Math.round((latest.money_cents || 0) / 100).toLocaleString()}`)
+      const isUnlimitedMoney = latest.money_cents != null && latest.money_cents >= 1e15
+      const treasurySub = isUnlimitedMoney ? "Treasury Unlimited" : `Treasury ₡${Math.round((latest.money_cents || 0) / 100).toLocaleString()}`
+      addKpi("Weekly Cashflow", cfText, treasurySub)
       addKpi("Happiness / Health", `${latest.happiness_overall ?? 0}% / ${healthText}`, `Unemployment ${latest.unemployment_pct ?? 0}%`)
       addKpi("Transit Riders", (latest.transit_riders_total || 0).toLocaleString(), `${latest.transit_lines_total ?? 0} lines · ${latest.transit_trips_saved_avg_pct ?? 0}% saved`)
       const avgResLvl = latest.avg_level_res != null ? latest.avg_level_res.toFixed(1) : "–"
@@ -1129,7 +1131,7 @@ function renderChartsDrawer(drawer, telemetry, snapshots, summary) {
           {
             title: "Treasury Balance & Loan Debt (₡)",
             series: [
-              { label: "Treasury", color: "#10b981", get: (r) => (r.money_cents != null ? r.money_cents / 100 : null) },
+              { label: "Treasury", color: "#10b981", get: (r) => (r.money_cents != null && r.money_cents < 1e15 ? r.money_cents / 100 : null) },
               { label: "Loan Debt", color: "#f43f5e", get: (r) => (r.loan_debt_cents != null ? r.loan_debt_cents / 100 : null) },
             ],
             opts: { includeZero: true },

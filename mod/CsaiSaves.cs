@@ -7,6 +7,7 @@ using ColossalFramework;
 using ColossalFramework.IO;
 using ColossalFramework.Packaging;
 using ColossalFramework.PlatformServices;
+using ColossalFramework.Plugins;
 using ColossalFramework.UI;
 using UnityEngine;
 
@@ -16,6 +17,74 @@ namespace CitiesSkylinesAI
     {
         private const int SaveTimeoutMs = 90000;
         private const int LoadDelayFrames = 8;
+
+        public static string ListBuiltinMods()
+        {
+            List<string> rows = new List<string>();
+            CsaiMainThread.RunOverFrames(ListBuiltinModsRoutine(rows));
+            return CsaiJson.Ok("mods", rows.ToArray());
+        }
+
+        public static string SetBuiltinMod(string modName, bool enabled)
+        {
+            string query = (modName ?? "").Trim();
+            if (string.IsNullOrEmpty(query))
+                return CsaiJson.Error("mod name is required");
+
+            string error = null;
+            string matchedName = null;
+            bool previous = false;
+            bool current = false;
+            CsaiMainThread.RunOverFrames(SetBuiltinModRoutine(query, enabled, (n, prev, cur, err) =>
+            {
+                matchedName = n;
+                previous = prev;
+                current = cur;
+                error = err;
+            }));
+            if (!string.IsNullOrEmpty(error))
+                return CsaiJson.Error(error);
+            return CsaiJson.Ok("mod", matchedName, "previous", previous, "enabled", current);
+        }
+
+        private static IEnumerator ListBuiltinModsRoutine(List<string> rows)
+        {
+            PluginManager pm = Singleton<PluginManager>.instance;
+            foreach (PluginManager.PluginInfo plugin in pm.GetPluginsInfo())
+            {
+                if (plugin == null || !plugin.isBuiltin)
+                    continue;
+                rows.Add($"{plugin.name}\t{(plugin.isEnabled ? "on" : "off")}");
+            }
+            yield break;
+        }
+
+        private static IEnumerator SetBuiltinModRoutine(string query, bool enabled, Action<string, bool, bool, string> onDone)
+        {
+            PluginManager pm = Singleton<PluginManager>.instance;
+            PluginManager.PluginInfo match = null;
+            List<string> available = new List<string>();
+            foreach (PluginManager.PluginInfo plugin in pm.GetPluginsInfo())
+            {
+                if (plugin == null || !plugin.isBuiltin)
+                    continue;
+                available.Add(plugin.name);
+                if (string.Equals(plugin.name, query, StringComparison.OrdinalIgnoreCase))
+                {
+                    match = plugin;
+                    break;
+                }
+            }
+            if (match == null)
+            {
+                onDone(null, false, false, $"built-in mod '{query}' not found (available: {string.Join(", ", available.ToArray())})");
+                yield break;
+            }
+            bool prev = match.isEnabled;
+            match.isEnabled = enabled;
+            onDone(match.name, prev, match.isEnabled, null);
+            yield break;
+        }
 
         public static string ListSaves()
         {
