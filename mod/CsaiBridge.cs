@@ -281,6 +281,14 @@ namespace CitiesSkylinesAI
             { "set_builtin_mod", arguments => CsaiSaves.SetBuiltinMod(
                 modName: arguments.Text(0),
                 enabled: arguments.Flag(1, "on", "off")) },
+            { "set_disable_despawning", arguments =>
+                {
+                    bool enabled = arguments.Flag(0, "on", "off");
+                    bool prev = CsaiClock.DisableDespawning;
+                    CsaiClock.DisableDespawning = enabled;
+                    return CsaiJson.Ok("previous", prev, "enabled", CsaiClock.DisableDespawning, "blocked_vehicles", CsaiClock.LastBlockedVehicles);
+                } },
+            { "get_disable_despawning", _ => CsaiJson.Ok("enabled", CsaiClock.DisableDespawning, "blocked_vehicles", CsaiClock.LastBlockedVehicles) },
             { "list_saves", arguments => CsaiSaves.ListSaves() },
             { "save_city", arguments => CsaiSaves.SaveCity(
                 rawName: arguments.Text(0),

@@ -14,7 +14,23 @@ namespace CitiesSkylinesAI
 
         private static volatile uint s_stopFrame = NoStopFrame;
         private static volatile bool s_bailoutOffered;
+        private static volatile bool s_disableDespawning;
+        private static volatile int s_lastBlockedVehicles;
+        private const byte MaxBlockedCounterWhenNoDespawn = 80;
         private static readonly ManualResetEvent s_stopFrameReached = new ManualResetEvent(false);
+
+        public static bool DisableDespawning
+        {
+            get => s_disableDespawning;
+            set
+            {
+                s_disableDespawning = value;
+                if (!value)
+                    s_lastBlockedVehicles = 0;
+            }
+        }
+
+        public static int LastBlockedVehicles => s_lastBlockedVehicles;
 
         private static SimulationManager Simulation => Singleton<SimulationManager>.instance;
 
@@ -59,6 +75,9 @@ namespace CitiesSkylinesAI
 
         public override void OnAfterSimulationFrame()
         {
+            if (s_disableDespawning && (CurrentFrame & 7u) == 0u)
+                ClampBlockedVehicleCounters();
+
             uint stopFrame = s_stopFrame;
             if (stopFrame == NoStopFrame)
                 return;
@@ -76,6 +95,30 @@ namespace CitiesSkylinesAI
             Pause();
             s_stopFrame = NoStopFrame;
             s_stopFrameReached.Set();
+        }
+
+        private static void ClampBlockedVehicleCounters()
+        {
+            VehicleManager vm = Singleton<VehicleManager>.instance;
+            if (vm == null)
+                return;
+            Vehicle[] buffer = vm.m_vehicles.m_buffer;
+            if (buffer == null)
+                return;
+            const Vehicle.Flags spawnedAlive = Vehicle.Flags.Created | Vehicle.Flags.Spawned;
+            const Vehicle.Flags mask = spawnedAlive | Vehicle.Flags.Deleted;
+            int stuck = 0;
+            for (int i = 1; i < buffer.Length; i++)
+            {
+                if ((buffer[i].m_flags & mask) != spawnedAlive)
+                    continue;
+                if (buffer[i].m_blockCounter >= MaxBlockedCounterWhenNoDespawn)
+                {
+                    buffer[i].m_blockCounter = MaxBlockedCounterWhenNoDespawn;
+                    stuck++;
+                }
+            }
+            s_lastBlockedVehicles = stuck;
         }
 
         private static void ResumeAtFastestSpeed()
