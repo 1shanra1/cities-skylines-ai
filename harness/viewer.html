@@ -842,17 +842,20 @@ function renderNotesDrawer(drawer, notesFiles) {
   return true
 }
 
-function renderVideosDrawer(drawer, videos) {
+function renderVideosDrawer(drawer, videos, tileVideos) {
   const entries = [
     ["tile_tour", "Tile-by-Tile 3D Tour", "Close-up 1080p flyover of every owned tile plus wide hero finale"],
     ["walkthrough", "3D City Walkthrough", "Live multi-zoom flythrough of the finished city"],
+    ["evolution_mosaic", "Stitched Satellite Evolution", "High-res tile-by-tile stitched top-down growth timelapse"],
     ["evolution", "City Evolution Timelapse", "Neutral 3D isometric growth across the run"],
     ["traffic_evolution", "Traffic Heatmap Timelapse", "Top-down road congestion evolution across the run"],
     ["checkpoint_3h_walkthrough", "3-Hour Checkpoint Walkthrough", "Earlier 3-hour milestone 3D walkthrough"],
     ["checkpoint_3h_evolution", "3-Hour Checkpoint Timelapse", "Earlier 3-hour milestone evolution timelapse"],
   ].filter(([key]) => videos && videos[key])
-  const serialized = JSON.stringify(entries.map(([key]) => [key, videos[key]]))
-  if (drawer.shown === serialized) return entries.length
+  const tileList = Array.isArray(tileVideos) ? tileVideos : []
+  const serialized = JSON.stringify([entries.map(([key]) => [key, videos[key]]), tileList.map((t) => [t.file, t.url])])
+  const totalCount = entries.length + tileList.length
+  if (drawer.shown === serialized) return totalCount
   drawer.shown = serialized
   drawer.replaceChildren()
   for (const [key, title, subtitle] of entries) {
@@ -866,7 +869,19 @@ function renderVideosDrawer(drawer, videos) {
     video.preload = "metadata"
     video.src = videos[key]
   }
-  return entries.length
+  for (const t of tileList) {
+    const card = drawer.appendChild(make("div", "video-card panel"))
+    const head = card.appendChild(make("div", "doc-head"))
+    const sub = t.frames ? `Per-tile 1024×1024 evolution (${t.frames} frames)` : "Per-tile 1024×1024 evolution"
+    head.append(make("span", "doc-path", t.title || t.file), make("span", "label", sub))
+    const video = card.appendChild(make("video"))
+    video.controls = true
+    video.playsInline = true
+    video.loop = true
+    video.preload = "metadata"
+    video.src = t.url
+  }
+  return totalCount
 }
 
 function escapeSvgText(text) {
@@ -1482,7 +1497,7 @@ function follow(shown, column, timeline, notesDrawer, videosDrawer, chartsDrawer
     renderNotesDrawer(notesDrawer, files)
     const notesBtn = document.getElementById("notes-toggle")
     if (notesBtn) notesBtn.textContent = `Notes (${files.length})`
-    const vCount = renderVideosDrawer(videosDrawer, run.videos || {})
+    const vCount = renderVideosDrawer(videosDrawer, run.videos || {}, run.tile_evolution || [])
     const videosBtn = document.getElementById("videos-toggle")
     if (videosBtn) {
       videosBtn.textContent = `Videos (${vCount})`
@@ -1519,7 +1534,7 @@ async function showRun(id) {
   renderNotesDrawer(notesDrawer, notesFiles)
   const videosDrawer = make("div", "videos-drawer")
   videosDrawer.hidden = true
-  const videosCount = renderVideosDrawer(videosDrawer, run.videos || {})
+  const videosCount = renderVideosDrawer(videosDrawer, run.videos || {}, run.tile_evolution || [])
   const chartsDrawer = make("div", "charts-drawer")
   chartsDrawer.hidden = true
   const chartsCount = renderChartsDrawer(chartsDrawer, run.telemetry || [], run.snapshots || [], run.summary || null)

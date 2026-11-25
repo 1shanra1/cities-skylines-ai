@@ -873,6 +873,7 @@ def asset_names() -> set[str]:
 VIDEO_FILES = {
     "tile_tour": "tile-tour.mp4",
     "walkthrough": "walkthrough.mp4",
+    "evolution_mosaic": "evolution-mosaic.mp4",
     "evolution": "evolution.mp4",
     "traffic_evolution": "traffic-evolution.mp4",
     "checkpoint_3h_walkthrough": "checkpoint-3h-walkthrough.mp4",
@@ -998,6 +999,39 @@ def run_videos(run_id: str) -> dict[str, str]:
     return found
 
 
+def run_tile_evolution(run_id: str) -> list[dict]:
+    tile_dir = RUNS / run_id / "tile-evolution"
+    if not tile_dir.is_dir():
+        return []
+    items: list[dict] = []
+    manifest_path = tile_dir / "manifest.json"
+    if manifest_path.is_file():
+        try:
+            manifest = json.loads(manifest_path.read_text())
+            for entry in manifest.get("tiles") or []:
+                fname = entry.get("file") or ""
+                path = tile_dir / fname
+                if fname.endswith(".mp4") and path.is_file():
+                    items.append({
+                        "file": fname,
+                        "title": entry.get("title") or fname,
+                        "frames": entry.get("frames") or 0,
+                        "url": f"/tile-evolution/{run_id}/{fname}?v={path.stat().st_mtime_ns}",
+                    })
+            if items:
+                return items
+        except json.JSONDecodeError:
+            pass
+    for path in sorted(tile_dir.glob("tile_*.mp4")):
+        items.append({
+            "file": path.name,
+            "title": path.stem.replace("_", " ").title(),
+            "frames": 0,
+            "url": f"/tile-evolution/{run_id}/{path.name}?v={path.stat().st_mtime_ns}",
+        })
+    return items
+
+
 def run_snapshots(run_id: str) -> list[dict]:
     run_dir = RUNS / run_id
     snap_dir = run_dir / "snapshots"
@@ -1080,6 +1114,7 @@ def run_page(run: dict) -> dict:
     return {key: value for key, value in run.items() if key != "images"} | {
         "live": still_running(run),
         "videos": run_videos(run["id"]),
+        "tile_evolution": run_tile_evolution(run["id"]),
         "snapshots": run_snapshots(run["id"]),
         "telemetry": read_telemetry_series(run["id"]),
         "summary": read_run_summary_file(run["id"]),
@@ -1116,6 +1151,12 @@ class Viewer(BaseHTTPRequestHandler):
             self.reply_json(run_page(read_run(parts[2])))
         elif len(parts) == 3 and parts[0] == "media" and parts[1] in known and parts[2] in VIDEO_FILES.values():
             media_path = RUNS / parts[1] / parts[2]
+            if not media_path.is_file():
+                self.send_error(404)
+            else:
+                self.reply_video(media_path)
+        elif len(parts) == 3 and parts[0] == "tile-evolution" and parts[1] in known and parts[2].startswith("tile_") and parts[2].endswith(".mp4") and "/" not in parts[2]:
+            media_path = RUNS / parts[1] / "tile-evolution" / parts[2]
             if not media_path.is_file():
                 self.send_error(404)
             else:

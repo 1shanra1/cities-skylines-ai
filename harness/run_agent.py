@@ -18,8 +18,12 @@ from cinema import (
     CinemaError,
     EvolutionRecorder,
     build_evolution_video,
+    build_mosaic_evolution_video,
+    build_tile_evolution_videos,
     build_traffic_evolution_video,
     capture_report_card_plates,
+    capture_tile_mosaic,
+    record_tile_walkthrough,
     record_walkthrough,
 )
 from csai import BAILOUT_FILE, MOD_HOST_VARIABLE, MOD_PORT_VARIABLE
@@ -981,6 +985,28 @@ def finalize_cinema(
             print(f"Saved 3D walkthrough video: {tour_mp4}", flush=True)
         except CinemaError as exc:
             print(f"Skipped 3D walkthrough video: {exc}", file=sys.stderr, flush=True)
+        try:
+            tile_evos = build_tile_evolution_videos(folders.logs)
+            if tile_evos:
+                print(f"Saved {len(tile_evos)} per-tile evolution timelapses in {folders.logs / 'tile-evolution'}", flush=True)
+            mosaic_evo = build_mosaic_evolution_video(folders.logs)
+            if mosaic_evo is not None:
+                print(f"Saved stitched satellite evolution timelapse: {mosaic_evo}", flush=True)
+        except CinemaError as exc:
+            print(f"Skipped tile-by-tile evolution timelapses: {exc}", file=sys.stderr, flush=True)
+        try:
+            sat_mosaic = capture_tile_mosaic(folders.logs / "mosaic-satellite.jpg", overlay="plain")
+            print(f"Saved stitched 4K satellite mosaic: {sat_mosaic}", flush=True)
+            tr_mosaic = capture_tile_mosaic(folders.logs / "mosaic-traffic.jpg", overlay="traffic")
+            print(f"Saved stitched 4K traffic mosaic: {tr_mosaic}", flush=True)
+        except CinemaError as exc:
+            print(f"Skipped stitched 4K mosaics: {exc}", file=sys.stderr, flush=True)
+        try:
+            print("Filming tile-by-tile close-up 1080p 3D walkthrough...", flush=True)
+            tile_tour_mp4 = record_tile_walkthrough(folders.logs / "tile-tour.mp4")
+            print(f"Saved tile-by-tile 3D walkthrough: {tile_tour_mp4}", flush=True)
+        except CinemaError as exc:
+            print(f"Skipped tile-by-tile 3D walkthrough: {exc}", file=sys.stderr, flush=True)
     try:
         upsert_run(folders.logs)
     except Exception:

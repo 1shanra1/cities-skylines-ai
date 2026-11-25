@@ -35,6 +35,10 @@ TILE_TOUR_CLIP_SECONDS = 4.0
 TILE_TOUR_HERO_SECONDS = 5.0
 TILE_TOUR_XFADE_SECONDS = 0.5
 
+TILE_EVO_PX = 1024
+TILE_EVO_MIN_DAYS = 28.0
+TILE_EVO_JPG_QUALITY = 90
+
 TRAFFIC_TILT = 89.0
 TRAFFIC_ROTATION = 0.0
 
@@ -215,6 +219,7 @@ class EvolutionRecorder:
         self.run_logs = run_logs.resolve()
         self.frames_dir = self.run_logs / "evolution"
         self.traffic_frames_dir = self.run_logs / "evolution-traffic"
+        self.tile_frames_dir = self.run_logs / "evolution-tiles"
         self.manifest_path = self.frames_dir / "manifest.json"
         self.host = host
         self.port = port
@@ -334,6 +339,54 @@ class EvolutionRecorder:
                 "money": format_money(int(stats.get("money_cents") or 0)),
                 "milestone": milestone,
             })
+
+            # Capture straight-down 1024x1024 frames for every owned tile for per-tile + stitched mosaic evolution
+            should_capture_tiles = force or bool(milestone) or not self._manifest.get("last_tile_evo_date")
+            if not should_capture_tiles:
+                prev_tile_date = parse_game_date(self._manifest.get("last_tile_evo_date") or "")
+                curr_tile_date = parse_game_date(now_date_str)
+                tile_count_changed = self._manifest.get("last_tile_evo_owned") != owned_tiles
+                if tile_count_changed or not prev_tile_date or not curr_tile_date:
+                    should_capture_tiles = True
+                elif (curr_tile_date - prev_tile_date).total_seconds() / 86400.0 >= TILE_EVO_MIN_DAYS:
+                    should_capture_tiles = True
+
+            if should_capture_tiles:
+                try:
+                    owned = owned_tiles_list(host=self.host, port=self.port)
+                    epochs = self._manifest.setdefault("tile_epochs", [])
+                    epoch_idx = len(epochs)
+                    short_date = now_date_str.split(" ")[0] if now_date_str else ""
+                    captured_tiles: list[list[int]] = []
+                    for col, row in owned:
+                        tdir = self.tile_frames_dir / f"tile_{col}_{row}"
+                        tdir.mkdir(parents=True, exist_ok=True)
+                        tfile = tdir / f"frame_{epoch_idx:04d}.jpg"
+                        tcx, tcz = tile_centre(col, row)
+                        send_mod(
+                            "cinema_shot",
+                            f"{tcx:.1f}", f"{tcz:.1f}", f"{TILE_SIZE_METRES:.1f}",
+                            f"{MOSAIC_ROTATION:.1f}", f"{MOSAIC_TILT:.1f}",
+                            TILE_EVO_PX, TILE_EVO_PX,
+                            str(tfile), TILE_EVO_JPG_QUALITY, "plain",
+                            host=self.host, port=self.port, timeout=35,
+                        )
+                        if tfile.is_file():
+                            captured_tiles.append([col, row])
+                    if captured_tiles:
+                        epochs.append({
+                            "index": epoch_idx,
+                            "date": short_date,
+                            "population": pop,
+                            "cashflow_cents": int(stats.get("cash_delta_cents") or 0),
+                            "milestone": milestone,
+                            "tiles": captured_tiles,
+                        })
+                        self._manifest["last_tile_evo_date"] = now_date_str
+                        self._manifest["last_tile_evo_owned"] = owned_tiles
+                except (CinemaError, OSError):
+                    pass
+
             self._save_manifest()
             return frame_path
 
@@ -930,6 +983,202 @@ def record_tile_walkthrough(
     return out_mp4
 
 
+def build_tile_evolution_videos(
+    run_logs: Path,
+    *,
+    target_seconds: float = 10.0,
+    host: str = DEFAULT_MOD_HOST,
+    port: int = DEFAULT_MOD_PORT,
+) -> list[Path]:
+    """Encode one 1024x1024 timelapse MP4 per owned tile into runs/<run>/tile-evolution/."""
+    run_dir = run_logs.resolve()
+    tile_root = run_dir / "evolution-tiles"
+    manifest_path = run_dir / "evolution" / "manifest.json"
+    if not tile_root.is_dir():
+        return []
+
+    ffmpeg = ensure_ffmpeg()
+    epoch_by_idx: dict[int, dict] = {}
+    if manifest_path.is_file():
+        try:
+            m = json.loads(manifest_path.read_text())
+            for ep in m.get("tile_epochs") or []:
+                epoch_by_idx[int(ep["index"])] = ep
+        except (json.JSONDecodeError, KeyError, ValueError):
+            pass
+
+    districts_by_tile: dict[tuple[int, int], list[str]] = {}
+    try:
+        districts_by_tile = tile_district_labels(host=host, port=port)
+    except CinemaError:
+        pass
+
+    out_dir = run_dir / "tile-evolution"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    built: list[Path] = []
+    manifest_items: list[dict] = []
+
+    tile_dirs = sorted(p for p in tile_root.iterdir() if p.is_dir() and p.name.startswith("tile_"))
+    for tdir in tile_dirs:
+        parts = tdir.name.split("_")
+        if len(parts) != 3:
+            continue
+        try:
+            col, row = int(parts[1]), int(parts[2])
+        except ValueError:
+            continue
+        frames = sorted(tdir.glob("frame_*.jpg"))
+        if len(frames) < 2:
+            continue
+
+        names = districts_by_tile.get((col, row)) or []
+        coord_label = f"Tile ({col - 2:+d}, {row - 2:+d})"
+        title = f"{coord_label} · {' · '.join(names[:2])}" if names else coord_label
+
+        fps = max(1.0, min(12.0, len(frames) / max(3.0, target_seconds)))
+        out_mp4 = out_dir / f"{tdir.name}.mp4"
+        tmp_mp4 = out_dir / f".{tdir.name}.tmp.mp4"
+
+        with tempfile.TemporaryDirectory(prefix="csai-tile-evo-") as stage:
+            stage_dir = Path(stage)
+            for seq, src in enumerate(frames):
+                dst = stage_dir / f"frame_{seq:05d}.jpg"
+                shutil.copy2(src, dst)
+                try:
+                    ep_idx = int(src.stem.split("_")[1])
+                except (IndexError, ValueError):
+                    ep_idx = -1
+                ep = epoch_by_idx.get(ep_idx) or {}
+                dstr = ep.get("date") or ""
+                pop = ep.get("population")
+                pill_parts = [title]
+                if dstr:
+                    pill_parts.append(str(dstr))
+                if pop is not None:
+                    pill_parts.append(f"Pop {int(pop):,}")
+                try:
+                    stamp_hud_pill(dst, "   ·   ".join(pill_parts), milestone=ep.get("milestone"), quality=TILE_EVO_JPG_QUALITY)
+                except OSError:
+                    pass
+            cmd = [
+                ffmpeg, "-y",
+                "-framerate", f"{fps:.3f}",
+                "-i", str(stage_dir / "frame_%05d.jpg"),
+                "-c:v", "libx264", "-preset", "slow", "-crf", "19",
+                "-pix_fmt", "yuv420p",
+                "-movflags", "+faststart",
+                str(tmp_mp4),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            if res.returncode != 0:
+                tmp_mp4.unlink(missing_ok=True)
+                continue
+        tmp_mp4.replace(out_mp4)
+        built.append(out_mp4)
+        manifest_items.append({
+            "file": out_mp4.name,
+            "col": col,
+            "row": row,
+            "title": title,
+            "frames": len(frames),
+        })
+
+    if manifest_items:
+        manifest_items.sort(key=lambda item: (item["row"], item["col"]))
+        (out_dir / "manifest.json").write_text(json.dumps({"tiles": manifest_items}, indent=2))
+    return built
+
+
+def build_mosaic_evolution_video(
+    run_logs: Path,
+    *,
+    target_seconds: float = 12.0,
+    max_dim: int = 2048,
+) -> Path | None:
+    """Stitch per-tile evolution frames at each epoch into one crisp top-down satellite timelapse."""
+    run_dir = run_logs.resolve()
+    tile_root = run_dir / "evolution-tiles"
+    manifest_path = run_dir / "evolution" / "manifest.json"
+    if not tile_root.is_dir() or not manifest_path.is_file():
+        return None
+    try:
+        manifest = json.loads(manifest_path.read_text())
+    except json.JSONDecodeError:
+        return None
+    epochs = manifest.get("tile_epochs") or []
+    if len(epochs) < 2:
+        return None
+
+    all_tiles: set[tuple[int, int]] = set()
+    for ep in epochs:
+        for pair in ep.get("tiles") or []:
+            all_tiles.add((int(pair[0]), int(pair[1])))
+    if not all_tiles:
+        return None
+
+    min_col = min(c for c, _ in all_tiles)
+    max_col = max(c for c, _ in all_tiles)
+    min_row = min(r for _, r in all_tiles)
+    max_row = max(r for _, r in all_tiles)
+    cols = max_col - min_col + 1
+    rows = max_row - min_row + 1
+    cell_px = min(TILE_EVO_PX, max(256, (max_dim // max(cols, rows)) // 2 * 2))
+    out_w = cols * cell_px
+    out_h = rows * cell_px
+
+    ffmpeg = ensure_ffmpeg()
+    out_mp4 = run_dir / "evolution-mosaic.mp4"
+    tmp_mp4 = run_dir / ".evolution-mosaic.tmp.mp4"
+
+    with tempfile.TemporaryDirectory(prefix="csai-mosaic-evo-") as stage:
+        stage_dir = Path(stage)
+        last_seen: dict[tuple[int, int], Path] = {}
+        written = 0
+        for ep in epochs:
+            ep_idx = int(ep["index"])
+            canvas = Image.new("RGB", (out_w, out_h), (18, 22, 28))
+            for col, row in all_tiles:
+                cand = tile_root / f"tile_{col}_{row}" / f"frame_{ep_idx:04d}.jpg"
+                if cand.is_file():
+                    last_seen[(col, row)] = cand
+                src = last_seen.get((col, row))
+                if src and src.is_file():
+                    with Image.open(src) as im:
+                        if im.size != (cell_px, cell_px):
+                            im = im.resize((cell_px, cell_px), Image.Resampling.LANCZOS)
+                        canvas.paste(im, ((col - min_col) * cell_px, (max_row - row) * cell_px))
+            frame_file = stage_dir / f"frame_{written:05d}.jpg"
+            canvas.save(frame_file, format="JPEG", quality=TILE_EVO_JPG_QUALITY)
+            dstr = ep.get("date") or ""
+            pop = int(ep.get("population") or 0)
+            cf = int(ep.get("cashflow_cents") or 0)
+            label = f"Stitched Satellite   ·   {dstr}   ·   Pop {pop:,}   ·   {format_signed_cashflow(cf)}"
+            try:
+                stamp_hud_pill(frame_file, label, milestone=ep.get("milestone"), quality=TILE_EVO_JPG_QUALITY)
+            except OSError:
+                pass
+            written += 1
+
+        if written < 2:
+            return None
+        fps = max(1.0, min(12.0, written / max(4.0, target_seconds)))
+        cmd = [
+            ffmpeg, "-y",
+            "-framerate", f"{fps:.3f}",
+            "-i", str(stage_dir / "frame_%05d.jpg"),
+            "-c:v", "libx264", "-preset", "slow", "-crf", "19",
+            "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart",
+            str(tmp_mp4),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0:
+            tmp_mp4.unlink(missing_ok=True)
+            raise CinemaError(f"ffmpeg failed encoding mosaic evolution: {res.stderr[-400:]}")
+    tmp_mp4.replace(out_mp4)
+    return out_mp4
+
+
 def resolve_run_dir(run_ref: str) -> Path:
     candidate = Path(run_ref)
     if candidate.is_dir():
@@ -964,6 +1213,10 @@ def main() -> int:
     tevo = sub.add_parser("traffic-evolution", help="stitch runs/<RUN>/evolution-traffic/ frames into traffic-evolution.mp4")
     tevo.add_argument("--run", required=True, help="run ID or path")
     tevo.add_argument("--seconds", type=float, default=10.0, help="target timelapse duration in seconds")
+
+    tile_evo = sub.add_parser("tile-evolution", help="encode per-tile evolution MP4s and stitched evolution-mosaic.mp4 from evolution-tiles/")
+    tile_evo.add_argument("--run", required=True, help="run ID or path")
+    tile_evo.add_argument("--seconds", type=float, default=10.0, help="target timelapse duration in seconds")
 
     plates = sub.add_parser("plates", help="capture standardized top-down visual report card plates into runs/<RUN>/snapshots/")
     plates.add_argument("--run", required=True, help="run ID or path")
@@ -1041,6 +1294,14 @@ def main() -> int:
                 return 1
             size_mb = out.stat().st_size / (1024 * 1024)
             print(f"Saved traffic evolution timelapse: {out} ({size_mb:.1f} MB)")
+        elif args.command == "tile-evolution":
+            run_dir = resolve_run_dir(args.run)
+            built = build_tile_evolution_videos(run_dir, target_seconds=args.seconds)
+            mosaic_mp4 = build_mosaic_evolution_video(run_dir, target_seconds=max(args.seconds, 12.0))
+            print(f"Saved {len(built)} per-tile evolution videos in {run_dir / 'tile-evolution'}")
+            if mosaic_mp4 is not None:
+                size_mb = mosaic_mp4.stat().st_size / (1024 * 1024)
+                print(f"Saved stitched satellite evolution timelapse: {mosaic_mp4} ({size_mb:.1f} MB)")
         elif args.command == "plates":
             run_dir = resolve_run_dir(args.run)
             saved = capture_report_card_plates(run_dir)
