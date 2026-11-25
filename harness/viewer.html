@@ -844,9 +844,12 @@ function renderNotesDrawer(drawer, notesFiles) {
 
 function renderVideosDrawer(drawer, videos) {
   const entries = [
+    ["tile_tour", "Tile-by-Tile 3D Tour", "Close-up 1080p flyover of every owned tile plus wide hero finale"],
     ["walkthrough", "3D City Walkthrough", "Live multi-zoom flythrough of the finished city"],
     ["evolution", "City Evolution Timelapse", "Neutral 3D isometric growth across the run"],
     ["traffic_evolution", "Traffic Heatmap Timelapse", "Top-down road congestion evolution across the run"],
+    ["checkpoint_3h_walkthrough", "3-Hour Checkpoint Walkthrough", "Earlier 3-hour milestone 3D walkthrough"],
+    ["checkpoint_3h_evolution", "3-Hour Checkpoint Timelapse", "Earlier 3-hour milestone evolution timelapse"],
   ].filter(([key]) => videos && videos[key])
   const serialized = JSON.stringify(entries.map(([key]) => [key, videos[key]]))
   if (drawer.shown === serialized) return entries.length

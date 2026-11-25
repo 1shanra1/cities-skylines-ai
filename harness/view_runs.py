@@ -871,10 +871,19 @@ def asset_names() -> set[str]:
 
 
 VIDEO_FILES = {
+    "tile_tour": "tile-tour.mp4",
+    "walkthrough": "walkthrough.mp4",
     "evolution": "evolution.mp4",
     "traffic_evolution": "traffic-evolution.mp4",
-    "walkthrough": "walkthrough.mp4",
+    "checkpoint_3h_walkthrough": "checkpoint-3h-walkthrough.mp4",
+    "checkpoint_3h_evolution": "checkpoint-3h-evolution.mp4",
 }
+
+ROOT_MOSAICS = [
+    ("mosaic-satellite.jpg", "Stitched 4K Satellite Mosaic"),
+    ("mosaic-traffic.jpg", "Stitched 4K Traffic Mosaic"),
+]
+ROOT_MOSAIC_ALLOWED = {filename for filename, _ in ROOT_MOSAICS}
 
 SNAPSHOT_PLATES = [
     ("overhead.jpg", "Overhead View"),
@@ -885,7 +894,7 @@ SNAPSHOT_PLATES = [
     ("transport.jpg", "Public Transport"),
     ("districts.jpg", "Districts"),
 ]
-SNAPSHOT_ALLOWED = {filename for filename, _ in SNAPSHOT_PLATES}
+SNAPSHOT_ALLOWED = {filename for filename, _ in SNAPSHOT_PLATES} | ROOT_MOSAIC_ALLOWED
 
 TELEMETRY_CHART_KEYS = (
     "sample_index",
@@ -990,9 +999,20 @@ def run_videos(run_id: str) -> dict[str, str]:
 
 
 def run_snapshots(run_id: str) -> list[dict]:
-    snap_dir = RUNS / run_id / "snapshots"
+    run_dir = RUNS / run_id
+    snap_dir = run_dir / "snapshots"
+    plates = []
+    for filename, title in ROOT_MOSAICS:
+        path = run_dir / filename
+        if path.is_file():
+            plates.append({
+                "file": filename,
+                "title": title,
+                "caption": title,
+                "url": f"/snapshots/{run_id}/{filename}?v={path.stat().st_mtime_ns}",
+            })
     if not snap_dir.is_dir():
-        return []
+        return plates
     captions: dict[str, str] = {}
     manifest_path = snap_dir / "manifest.json"
     if manifest_path.is_file():
@@ -1003,7 +1023,6 @@ def run_snapshots(run_id: str) -> list[dict]:
                     captions[item["file"]] = item.get("caption") or item.get("title") or item["file"]
         except json.JSONDecodeError:
             pass
-    plates = []
     for filename, title in SNAPSHOT_PLATES:
         path = snap_dir / filename
         if path.is_file():
@@ -1102,7 +1121,7 @@ class Viewer(BaseHTTPRequestHandler):
             else:
                 self.reply_video(media_path)
         elif len(parts) == 3 and parts[0] == "snapshots" and parts[1] in known and parts[2] in SNAPSHOT_ALLOWED:
-            snap_path = RUNS / parts[1] / "snapshots" / parts[2]
+            snap_path = (RUNS / parts[1] / parts[2]) if parts[2] in ROOT_MOSAIC_ALLOWED else (RUNS / parts[1] / "snapshots" / parts[2])
             if not snap_path.is_file():
                 self.send_error(404)
             else:
