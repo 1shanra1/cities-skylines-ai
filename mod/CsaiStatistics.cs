@@ -136,7 +136,7 @@ namespace CitiesSkylinesAI
                     "rows", new string[0]);
             }
 
-            // Align each series onto the reference timeline (matching StatisticsPanel.cs:519-551)
+            // Align each series onto the reference timeline
             List<double[]> aligned = new List<double[]>(seriesList.Count);
             foreach (SeriesData data in seriesList)
                 aligned.Add(AlignToReference(data, refCount, refStart, refEnd));

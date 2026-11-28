@@ -13,6 +13,8 @@ __pycache__/
 *.pyc
 .venv/
 .env
+.env.*
+node_modules/
 
 # Decompiled game source: Paradox's copyrighted code, keep local only
 decompiled/
@@ -20,9 +22,13 @@ decompiled/
 # Eval run output (screenshots, logs)
 runs/
 
-# Local docs, explainers, diagrams, worktrees, and ad-hoc screenshots
+# Local docs, explainers, footage, videos, social exports, IDE config, and ad-hoc screenshots
 docs/
 explainers/
-.claude/worktrees/
+raw-footage/
+video/
+video-assets/
+x-thread/
+.claude/
 /look.png
 /map.png

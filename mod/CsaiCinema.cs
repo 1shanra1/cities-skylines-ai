@@ -268,7 +268,8 @@ namespace CitiesSkylinesAI
             int fps,
             float durationSeconds,
             bool liveTraffic,
-            string waypointsSpec)
+            string waypointsSpec,
+            string overlayName = "")
         {
             if (string.IsNullOrEmpty(framesDir))
                 return CsaiJson.Error("framesDir is required");
@@ -283,13 +284,27 @@ namespace CitiesSkylinesAI
             if (waypoints.Length < 2)
                 return CsaiJson.Error("at least 2 waypoints are required");
 
+            bool renderZones = false;
+            InfoManager.InfoMode infoMode = InfoManager.InfoMode.None;
+            InfoManager.SubInfoMode infoSubMode = InfoManager.SubInfoMode.Default;
+            if (string.Equals(overlayName, "zones", StringComparison.OrdinalIgnoreCase))
+            {
+                renderZones = true;
+            }
+            else if (!string.IsNullOrEmpty(overlayName) && !string.Equals(overlayName, "plain", StringComparison.OrdinalIgnoreCase))
+            {
+                ResolvedInfoView resolved = CsaiSimulationThread.Run(() => CsaiInfoViews.ResolveHostOverlay(overlayName));
+                infoMode = resolved.View.Mode;
+                infoSubMode = resolved.SubMode;
+            }
+
             Directory.CreateDirectory(framesDir);
             int totalFrames = Mathf.Max(2, Mathf.RoundToInt(fps * durationSeconds));
             bool originalPaused = CsaiSimulationThread.Run(() => Singleton<SimulationManager>.instance.SimulationPaused);
             int originalSpeed = CsaiSimulationThread.Run(() => Singleton<SimulationManager>.instance.SelectedSimulationSpeed);
             try
             {
-                CsaiMainThread.RunOverFrames(RecordTourRoutine(waypoints, widthPx, heightPx, totalFrames, liveTraffic, framesDir), timeoutMs: 180000);
+                CsaiMainThread.RunOverFrames(RecordTourRoutine(waypoints, widthPx, heightPx, totalFrames, liveTraffic, framesDir, renderZones, infoMode, infoSubMode), timeoutMs: 180000);
             }
             finally
             {
@@ -309,7 +324,8 @@ namespace CitiesSkylinesAI
                 "frames", totalFrames,
                 "fps", fps,
                 "width_px", widthPx,
-                "height_px", heightPx);
+                "height_px", heightPx,
+                "overlay", overlayName ?? "");
         }
 
         private static IEnumerator CaptureShotRoutine(
@@ -401,7 +417,10 @@ namespace CitiesSkylinesAI
             int heightPx,
             int totalFrames,
             bool liveTraffic,
-            string framesDir)
+            string framesDir,
+            bool renderZones,
+            InfoManager.InfoMode infoMode,
+            InfoManager.SubInfoMode infoSubMode)
         {
             CameraController controller = ToolsModifierControl.cameraController;
             Camera camera = Camera.main;
@@ -421,16 +440,36 @@ namespace CitiesSkylinesAI
             try
             {
                 controller.enabled = false;
-                terrain.RenderZones = false;
-                info.SetCurrentMode(InfoManager.InfoMode.None, InfoManager.SubInfoMode.Default);
+                terrain.RenderZones = renderZones;
+                info.SetCurrentMode(infoMode, infoSubMode);
                 sim.m_enableDayNight = false;
                 original.SwitchOffBlurAndHaze();
 
                 CameraView startView = SampleTour(waypoints, 0f);
-                for (int w = 0; w < TourWarmupFrames; w++)
+                startView.RenderZones = renderZones;
+                startView.InfoMode = infoMode;
+                startView.InfoSubMode = infoSubMode;
+                int w = 0;
+                while (w < TourWarmupFrames
+                    || (infoMode != InfoManager.InfoMode.None && !OverlayReady(info, startView) && w < MaxOverlayWarmupFrames))
                 {
                     CsaiScreenshot.Hold(camera, startView);
                     yield return new WaitForEndOfFrame();
+                    w++;
+                }
+                if (infoMode != InfoManager.InfoMode.None)
+                {
+                    if (Singleton<DistrictManager>.exists
+                        && Singleton<DistrictManager>.instance.NamesVisible
+                        && Singleton<DistrictManager>.instance.m_districtCount > 0)
+                    {
+                        Singleton<DistrictManager>.instance.NamesModified();
+                    }
+                    for (int extra = 0; extra < ExtraOverlayFrames; extra++)
+                    {
+                        CsaiScreenshot.Hold(camera, startView);
+                        yield return new WaitForEndOfFrame();
+                    }
                 }
 
                 if (liveTraffic)
@@ -531,9 +570,9 @@ namespace CitiesSkylinesAI
             {
                 TargetX = CatmullRom(p0.TargetX, p1.TargetX, p2.TargetX, p3.TargetX, u),
                 TargetZ = CatmullRom(p0.TargetZ, p1.TargetZ, p2.TargetZ, p3.TargetZ, u),
-                Width = Mathf.Max(120f, CatmullRom(p0.Width, p1.Width, p2.Width, p3.Width, u)),
+                Width = Mathf.Max(20f, CatmullRom(p0.Width, p1.Width, p2.Width, p3.Width, u)),
                 Rotation = CatmullRom(p0.Rotation, p1.Rotation, p2.Rotation, p3.Rotation, u),
-                Tilt = Mathf.Clamp(CatmullRom(p0.Tilt, p1.Tilt, p2.Tilt, p3.Tilt, u), 15f, 89f),
+                Tilt = Mathf.Clamp(CatmullRom(p0.Tilt, p1.Tilt, p2.Tilt, p3.Tilt, u), 2f, 89f),
                 RenderZones = false,
                 InfoMode = InfoManager.InfoMode.None,
                 InfoSubMode = InfoManager.SubInfoMode.Default,
@@ -557,9 +596,9 @@ namespace CitiesSkylinesAI
             {
                 TargetX = w.TargetX,
                 TargetZ = w.TargetZ,
-                Width = Mathf.Max(120f, w.Width),
+                Width = Mathf.Max(20f, w.Width),
                 Rotation = w.Rotation,
-                Tilt = Mathf.Clamp(w.Tilt, 15f, 89f),
+                Tilt = Mathf.Clamp(w.Tilt, 2f, 89f),
                 RenderZones = false,
                 InfoMode = InfoManager.InfoMode.None,
                 InfoSubMode = InfoManager.SubInfoMode.Default,

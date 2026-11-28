@@ -867,6 +867,8 @@ def run_summary(run: dict) -> dict:
 
 
 def asset_names() -> set[str]:
+    if not ASSETS.is_dir():
+        return set()
     return {asset.name for asset in ASSETS.iterdir() if asset.suffix in ASSET_TYPES}
 
 

@@ -319,7 +319,8 @@ namespace CitiesSkylinesAI
                 fps: arguments.Integer(3),
                 durationSeconds: arguments.Number(4),
                 liveTraffic: arguments.Flag(5, "live", "paused"),
-                waypointsSpec: arguments.Text(6)) },
+                waypointsSpec: arguments.Text(6),
+                overlayName: arguments.OptionalText(7)) },
         };
 
         private const int PortAttempts = 25;

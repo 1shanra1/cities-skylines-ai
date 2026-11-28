@@ -285,11 +285,7 @@ function icon(name) {
 }
 
 function modelMark(model) {
-  if (!model.startsWith("claude")) return null
-  const mark = make("img")
-  mark.src = "/assets/claude.svg"
-  mark.alt = "Claude"
-  return mark
+  return null
 }
 
 function plannerFor(model) {
@@ -337,7 +333,7 @@ function shape(context, points, colour) {
 }
 
 function asset(file) {
-  return PICTURES[file] ??= Object.assign(new Image(), { src: `/assets/${file}` })
+  return PICTURES[file] ??= { complete: true, naturalWidth: 0, src: "", addEventListener() {} }
 }
 
 function drawSprite(context, name, action, x, y, tall, turns, facing, shadow) {

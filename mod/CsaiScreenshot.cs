@@ -164,10 +164,14 @@ namespace CitiesSkylinesAI
             Quaternion facing = Quaternion.Euler(view.Tilt, view.Rotation, 0f);
 
             camera.transform.rotation = facing;
-            camera.transform.position = target - facing * Vector3.forward * distance;
-            camera.nearClipPlane = distance * NearClipPerMetreOfDistance;
+            Vector3 camPos = target - facing * Vector3.forward * distance;
+            float camGround = Singleton<TerrainManager>.instance.SampleRawHeightSmoothWithWater(camPos, false, 0f);
+            if (camPos.y < camGround + 4f)
+                camPos.y = camGround + 4f;
+            camera.transform.position = camPos;
+            camera.nearClipPlane = Mathf.Max(0.3f, distance * NearClipPerMetreOfDistance);
             camera.farClipPlane = distance + FarClipBeyondTarget;
-            float heightAboveTarget = distance * Mathf.Sin(view.Tilt * Mathf.Deg2Rad);
+            float heightAboveTarget = Mathf.Max(camPos.y - target.y, distance * Mathf.Sin(view.Tilt * Mathf.Deg2Rad));
             Singleton<RenderManager>.instance.CameraHeight = Mathf.Max(heightAboveTarget, distance * LowestLodHeightPerMetreOfDistance);
         }
 
